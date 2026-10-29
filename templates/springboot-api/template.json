@@ -1,6 +1,6 @@
 {
   "name": "Spring Boot API",
-  "description": "Enterprise REST API with Spring Boot 3 (Java 17, PostgreSQL, JWT, OpenAPI)",
+  "description": "Enterprise REST API with Spring Boot 4 (Java 17, PostgreSQL, JWT, OpenAPI)",
   "version": "1.0.0",
   "author": "dev-suite",
   "tags": ["backend", "java", "spring-boot", "api", "postgresql", "jwt", "enterprise"],
@@ -12,7 +12,7 @@
       "language": "java",
       "version": "17",
       "framework": "spring-boot",
-      "frameworkVersion": "3.3.x",
+      "frameworkVersion": "4.1.x",
       "database": "postgresql",
       "orm": "jpa",
       "buildTool": "maven",
