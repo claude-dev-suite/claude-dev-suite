@@ -191,12 +191,14 @@ export class ManagementService {
     // Write the agent with Claude-Code-native frontmatter (tools/mcpServers/
     // flat skills) so tool restrictions + skill preload take effect.
     const destPath = validatePathWithinBase(path.join(agentsDir, agentId + '.md'), agentsDir, false);
+    const installedServers = this.loadManifest(projectPath)?.mcpServers;
     fs.writeFileSync(
       destPath,
       toInstalledAgentContent(agentContent, {
         installedSkillFlatNames: installedFlat,
         ...(lazy ? { extraMcpServers: ['skill-loader'] } : {}),
         grantSkillTool: true,
+        ...(Array.isArray(installedServers) ? { installedMcpServers: installedServers } : {}),
       }),
       'utf-8'
     );

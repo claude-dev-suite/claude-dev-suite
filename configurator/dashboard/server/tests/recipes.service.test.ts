@@ -667,6 +667,23 @@ describe('RecipesService', () => {
       expect(result.success).toBe(true);
     });
 
+    it('writes only schema-valid keys: no _recipeId tag, an anchored command', async () => {
+      createMockProject(tempDir, { packageJson: { name: 'test' } });
+      await service.enableRecipe(tempDir, 'auto-format');
+
+      const raw = fs.readFileSync(path.join(tempDir, '.claude', 'settings.json'), 'utf-8');
+      expect(raw).not.toContain('_recipeId');
+      const settings = JSON.parse(raw) as { hooks: Record<string, Array<{ hooks: Array<{ type: string; command: string }> }>> };
+      const handler = settings.hooks.PostToolUse?.[0]?.hooks[0];
+      expect(handler?.type).toBe('command');
+      expect(handler?.command).toContain('"$CLAUDE_PROJECT_DIR"/.claude/hooks/on-file-change.mjs');
+
+      // Enabling twice replaces the entry instead of duplicating it.
+      await service.enableRecipe(tempDir, 'auto-format');
+      const again = JSON.parse(fs.readFileSync(path.join(tempDir, '.claude', 'settings.json'), 'utf-8'));
+      expect(again.hooks.PostToolUse).toHaveLength(1);
+    });
+
     it('should clean up settings.json when disabling claude-hook recipe', async () => {
       createMockProject(tempDir, {
         packageJson: { name: 'test' },
@@ -681,12 +698,10 @@ describe('RecipesService', () => {
         const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf-8')) as {
           hooks: Record<string, unknown[]>;
         };
-        // Hook entry tagged with auto-format should be removed
+        // The recipe's entry is identified by its own command and removed.
         const hooks = settings.hooks?.PostToolUse ?? [];
-        const stillTagged = hooks.some(
-          (h) => (h as Record<string, unknown>)._recipeId === 'auto-format'
-        );
-        expect(stillTagged).toBe(false);
+        const stillThere = JSON.stringify(hooks).includes('npx prettier --write');
+        expect(stillThere).toBe(false);
       }
     });
   });

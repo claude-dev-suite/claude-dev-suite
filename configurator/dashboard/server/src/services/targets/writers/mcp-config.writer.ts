@@ -42,6 +42,17 @@
  * bytes actually on disk. So a project loses committability only on the
  * surfaces that genuinely cannot express the indirection, and only when a
  * secret is in play.
+ *
+ * **Secret-env launcher (preferred).** The reference column above is only the
+ * fallback now. A reference is expanded from the assistant's own environment,
+ * so one machine-wide `DATABASE_URL` would have to serve every project that
+ * uses the name. When the entry carries `secretLauncher` (the launcher file is
+ * on disk), every writer instead emits
+ * `node <root>/.mcp-servers/secret-env-launch.mjs <storeId> <NAMES> <entry>`
+ * and omits the secret keys from `env`: the launcher decrypts this project's
+ * values from `~/.dev-suite/env/<storeId>.json` at start-up. This needs no
+ * interpolation feature at all — it is an ordinary stdio `command`/`args` — so
+ * it applies to every surface, including the ones that had no indirection.
  */
 
 import type { McpServerEntry } from '../target-adapter.js';
@@ -190,6 +201,44 @@ export function portableEnv(
   return out;
 }
 
+/** Whether this entry is started through the secret-env launcher. */
+export function usesSecretLauncher(entry: McpServerEntry): boolean {
+  return Boolean(entry.secretLauncher) && (entry.secretEnvNames?.length ?? 0) > 0;
+}
+
+/**
+ * The `args` + `env` an entry is written with.
+ *
+ * With the launcher: `[launcher, storeId, NAMES, ...serverArgs]` and an `env`
+ * without any secret key. Without it: the portable args, and `env` with each
+ * secret rendered by `renderRef` (or left literal when there is none).
+ */
+export function launchSpec(
+  entry: McpServerEntry,
+  projectRootToken?: string,
+  renderRef?: (name: string) => string
+): { args: string[]; env: Record<string, string>; launcher: boolean } {
+  const launcher = entry.secretLauncher;
+  if (launcher && usesSecretLauncher(entry)) {
+    const secrets = entry.secretEnvNames as string[];
+    const launcherPath = launcher.relPath
+      ? projectRootToken
+        ? `${projectRootToken}/${launcher.relPath}`
+        : launcher.relPath
+      : launcher.absPath;
+    const env: Record<string, string> = {};
+    for (const [name, value] of Object.entries(entry.env)) {
+      if (!secrets.includes(name)) env[name] = value;
+    }
+    return {
+      args: [launcherPath, launcher.storeId, secrets.join(','), ...portableArgs(entry, projectRootToken)],
+      env,
+      launcher: true,
+    };
+  }
+  return { args: portableArgs(entry, projectRootToken), env: portableEnv(entry, renderRef), launcher: false };
+}
+
 /** Claude Code — `.mcp.json`. Entry shape is passed through unchanged. */
 export function writeClaudeCodeMcpConfig(
   servers: Record<string, McpServerEntry>,
@@ -202,13 +251,13 @@ export function writeClaudeCodeMcpConfig(
     // default for the expansion to resolve at all. It falls back to the
     // directory `claude` was launched from, which is the project root in the
     // normal case.
-    const env = portableEnv(entry, varName => '${' + varName + '}');
+    const { args, env } = launchSpec(entry, '${CLAUDE_PROJECT_DIR:-.}', varName => '${' + varName + '}');
     // `env` is emitted even when empty: that is what this writer has always
     // produced, and an install that only gained a portable path should not also
     // rewrite every entry's shape.
     converted[name] = {
       command: entry.command,
-      args: portableArgs(entry, '${CLAUDE_PROJECT_DIR:-.}'),
+      args,
       env,
     };
   }
@@ -230,11 +279,13 @@ export function writeVsCodeMcpConfig(
   for (const [name, entry] of Object.entries(servers)) {
     // `${workspaceFolder}` is confirmed here; `${env:VAR}` is not (Part 5 item
     // 1), so a secret stays a literal and this one file keeps being gitignored.
+    // With the launcher the secret is not in the file at all.
+    const { args, env } = launchSpec(entry, '${workspaceFolder}');
     converted[name] = {
       type: 'stdio',
       command: entry.command,
-      args: portableArgs(entry, '${workspaceFolder}'),
-      ...(Object.keys(entry.env).length > 0 ? { env: entry.env } : {}),
+      args,
+      ...(Object.keys(env).length > 0 ? { env } : {}),
     };
   }
   return mergeUnderKey('servers', converted, opts);
@@ -262,14 +313,15 @@ export function writeCopilotCliMcpConfig(
 ): string {
   const converted: Record<string, unknown> = {};
   for (const [name, entry] of Object.entries(servers)) {
+    const spec = launchSpec(entry);
     converted[name] = {
       type: 'local',
       command: entry.command,
       // No interpolation token is documented for this surface, so the path is
       // left project-relative rather than absolute: unverified, but resolvable
       // from a clone, which an absolute foreign path never is.
-      args: portableArgs(entry),
-      ...(Object.keys(entry.env).length > 0 ? { env: entry.env } : {}),
+      args: spec.args,
+      ...(Object.keys(spec.env).length > 0 ? { env: spec.env } : {}),
       tools: ['*'],
     };
   }
@@ -290,11 +342,11 @@ export function writeCursorMcpConfig(
   for (const [name, entry] of Object.entries(servers)) {
     // Cursor documents both tokens, so this surface is fully committable: the
     // path resolves per-checkout and the credential never leaves the machine.
-    const env = portableEnv(entry, varName => '${env:' + varName + '}');
+    const { args, env } = launchSpec(entry, '${workspaceFolder}', varName => '${env:' + varName + '}');
     converted[name] = {
       type: 'stdio',
       command: entry.command,
-      args: portableArgs(entry, '${workspaceFolder}'),
+      args,
       ...(Object.keys(env).length > 0 ? { env } : {}),
     };
   }
@@ -319,11 +371,12 @@ export function writeKimiMcpConfig(
 ): string {
   const converted: Record<string, unknown> = {};
   for (const [name, entry] of Object.entries(servers)) {
+    // As for the Copilot CLI surface: no documented token, so relative.
+    const { args, env } = launchSpec(entry);
     converted[name] = {
       command: entry.command,
-      // As for the Copilot CLI surface: no documented token, so relative.
-      args: portableArgs(entry),
-      ...(Object.keys(entry.env).length > 0 ? { env: entry.env } : {}),
+      args,
+      ...(Object.keys(env).length > 0 ? { env } : {}),
     };
   }
   return mergeUnderKey('mcpServers', converted, opts);

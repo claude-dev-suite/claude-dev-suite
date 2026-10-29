@@ -2,6 +2,14 @@
 
 Claude Code slash commands for project initialization and management.
 
+Each file here is installed into a project as a **skill** —
+`.claude/skills/<name>/SKILL.md` — which Claude Code invokes as `/<name>` exactly like a
+command; skills are the form Claude Code documents for new work. Commands with side effects
+(launching the dashboard, reinstalling, uninstalling, reconfiguring, generating code) carry
+`disable-model-invocation: true`, so only you can start them. Projects installed by an older
+release had them in `.claude/commands/`; the next install or Sync moves them, leaving any
+copy you edited in place.
+
 ---
 
 ## Available Commands
@@ -15,9 +23,7 @@ Claude Code slash commands for project initialization and management.
 | `/show-config` | `show-config.md` | Display current dev-suite configuration |
 | `/reconfigure` | `reconfigure.md` | Add or remove agents, MCP servers and rules via the management API |
 | `/health-check` | `health-check.md` | Validate the **dev-suite checkout** and diagnose build issues |
-| `/sync-dev-suite` | `sync-dev-suite.md` | **Deprecated** — alias for `/reinstall-dev-suite` |
 | `/reinstall-dev-suite` | `reinstall-dev-suite.md` | Transactional erase-and-replace reinstall/sync (backup + rollback, orphan removal, per-file opt-out) |
-| `/uninstall` | `uninstall.md` | Alias for `/uninstall-dev-suite` (non-interactive) |
 | `/uninstall-dev-suite` | `uninstall-dev-suite.md` | Full dev-suite removal with complete cleanup |
 | `/release-promote` | `release-promote.md` | Generate all promotional content for a release (HN, Twitter, LinkedIn, Reddit, dev.to) |
 | `/awesome-list-pr` | `awesome-list-pr.md` | Generate a PR for adding dev-suite to an awesome list |
@@ -121,20 +127,6 @@ for that.
 
 ---
 
-### `/sync-dev-suite` - Sync Components
-
-**Usage:**
-```
-/sync-dev-suite
-```
-
-**Deprecated.** Now delegates to `/reinstall-dev-suite`. The shell script it used to run
-(`scripts/sync-dev-suite.sh`) only knows the Claude Code file layout and never updates
-`.dev-suite-manifest.json`, so on a Cursor-, Gemini- or Codex-only project it did almost
-nothing while reporting success, and on any project it left the manifest stale.
-
----
-
 ### `/reinstall-dev-suite` - Erase-and-Replace Reinstall
 
 **Usage:**
@@ -152,19 +144,6 @@ dashboard Updates view.
 
 ---
 
-### `/uninstall` - Alias
-
-**Usage:**
-```
-/uninstall
-```
-
-Alias for `/uninstall-dev-suite`. Not interactive: it runs the same non-interactive CLI,
-whose only flags are `--project`, `--dry-run` and `--json`. Run it with `--dry-run` first
-to see exactly what would be removed.
-
----
-
 ### `/uninstall-dev-suite` - Full Removal
 
 **Usage:**
@@ -172,8 +151,8 @@ to see exactly what would be removed.
 /uninstall-dev-suite
 ```
 
-Removes everything recorded in `.dev-suite-manifest.json`: MCP servers, agents, skills,
-commands and generated config, for every target the project uses.
+Removes everything recorded in `.dev-suite-manifest.json`: MCP servers, agents, skills
+(including the installed commands) and generated config, for every target the project uses.
 
 **It takes no backup.** Files dev-suite shares with you — `AGENTS.md`, `.codex/config.toml`,
 every MCP config — are un-merged rather than deleted, so your own prose, your own servers

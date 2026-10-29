@@ -227,6 +227,21 @@ export const CATEGORY_PATHS: Record<RuleCategory, string[]> = {
 };
 
 /**
+ * Agents whose work is not tied to a file type, so a category glob would route
+ * them to the wrong files.
+ *
+ * `decision-model-expert` and `rag-expert` sit in `data/` but are about LLM call
+ * sites and retrieval pipelines, which live in ordinary source files. The
+ * `data` rule's globs (`*.csv`, `*.parquet`, notebooks) sent the model to them
+ * whenever a CSV was opened. They stay listed in the shared instructions and
+ * are chosen by description; they just get no path-scoped rule.
+ */
+export const AGENTS_WITHOUT_PATH_RULE: ReadonlySet<string> = new Set([
+  'decision-model-expert',
+  'rag-expert',
+]);
+
+/**
  * Returns true when a category is always-on (no path scoping).
  * Always-on agents are embedded in CLAUDE.md instead of a rules file.
  */

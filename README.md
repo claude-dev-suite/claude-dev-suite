@@ -40,6 +40,14 @@ The wizard detects your stack, you pick the components and the target assistants
 **committable**: no machine-specific absolute paths, no secret literals, a backup before every overwrite. Your teammate
 clones the repo and has the same setup.
 
+Secrets (MCP variables marked `secret: true`, such as `DATABASE_URL`) stay on your machine, per project, in
+`~/.dev-suite/env/` — DPAPI-encrypted on Windows, an owner-only (0600) file on Linux and macOS. The MCP config names a
+small launcher (`.mcp-servers/secret-env-launch.mjs`) that injects them when the server starts, so two projects can use
+the same variable name with different values. A project installed before this keeps working; run
+`dev-suite migrate-secrets <path>` (or any reinstall) to move its literals into the store. A project from the 1.1.x
+releases (a `.dev-suite.json` but no `.dev-suite-manifest.json`) is brought up to date with
+`dev-suite adopt-legacy <path> --yes`.
+
 > **New here and want to contribute?** Start with [`good first issue`](https://github.com/claude-dev-suite/claude-dev-suite/issues?q=is%3Aopen+label%3A%22good+first+issue%22)
 > — adding a skill or a quick-ref guide takes about 20 minutes and needs no knowledge of the dashboard internals.
 > See [CONTRIBUTING.md](CONTRIBUTING.md#your-first-contribution).
@@ -686,7 +694,7 @@ Then one set per selected assistant:
 
 | Assistant | Files written |
 |-----------|---------------|
-| **Claude Code** | `CLAUDE.md` (imports `AGENTS.md`), `.mcp.json`, `.claude/rules/*.md`, `.claude/commands/*.md`, `.claude/settings.json` |
+| **Claude Code** | `CLAUDE.md` (imports `AGENTS.md`), `.mcp.json`, `.claude/rules/*.md`, `.claude/settings.json`, slash commands as `.claude/skills/<name>/SKILL.md` |
 | **GitHub Copilot** | `.vscode/mcp.json` (VS Code) + `.github/mcp.json` (CLI), `.github/instructions/*.instructions.md` |
 | **Cursor** | `.cursor/mcp.json`, `.cursor/rules/*.mdc` |
 | **Gemini CLI** | `.gemini/settings.json`, `.gemini/agents/*.md`, `.agents/skills/` mirror |
@@ -695,8 +703,9 @@ Then one set per selected assistant:
 | **Kimi Code** | `.kimi-code/mcp.json`, `.kimi-code/agents/*.md`, `.agents/skills/` mirror |
 
 `CLAUDE.md` and `.mcp.json` appear only when Claude Code is one of the targets — they are not
-written for a Copilot-only or Cursor-only install. Slash commands are Claude-Code-only: no other
-assistant reads `.claude/commands`.
+written for a Copilot-only or Cursor-only install. Slash commands are installed only for Claude
+Code, as skills (Claude Code has merged custom commands into skills); those with side effects
+carry `disable-model-invocation: true` so only you can start them.
 
 ### `.dev-suite.json` Example
 
@@ -1193,10 +1202,8 @@ Slash commands available in Claude Code after initialization:
 | `/show-config` | Display current dev-suite configuration |
 | `/reconfigure` | Add or remove agents, MCP servers and rules via the management API |
 | `/health-check` | Validate the **dev-suite checkout** and diagnose build issues |
-| `/sync-dev-suite` | **Deprecated** — alias for `/reinstall-dev-suite` |
 | `/reinstall-dev-suite` | Transactional erase-and-replace reinstall/sync (backup + rollback, orphan removal, per-file opt-out) |
 | `/ui-wizard` | Same dashboard, against the current directory |
-| `/uninstall` | Alias for `/uninstall-dev-suite` (non-interactive) |
 | `/uninstall-dev-suite` | Full removal, driven by the manifest. Takes **no backup** — run `--dry-run` first |
 
 ---

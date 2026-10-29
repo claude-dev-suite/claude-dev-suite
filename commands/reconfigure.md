@@ -2,6 +2,7 @@
 name: reconfigure
 description: Add or remove installed agents, MCP servers and rules through the dashboard's management API.
 allowed-tools: Read, Bash
+disable-model-invocation: true
 ---
 
 # /reconfigure - Change what is installed

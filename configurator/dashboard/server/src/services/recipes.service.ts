@@ -669,10 +669,10 @@ export class RecipesService {
       settings.hooks[event] = [];
     }
 
-    // Check if similar hook exists
-    const hookEntry: Record<string, unknown> = {
-      _recipeId: recipe.id, // Tag for tracking
-    };
+    // No private tag on the entry: settings.json is validated against a
+    // schema, and the `_recipeId` key this used to write is not in it. The
+    // recipe's own handler (command or prompt) is what identifies the entry.
+    const hookEntry: Record<string, unknown> = {};
 
     if (impl.matcher) {
       hookEntry.matcher = impl.matcher;
@@ -681,22 +681,17 @@ export class RecipesService {
     // Each entry must be an object carrying a `type`. Bare strings appear in no
     // version of the hook schema; they were written here and in every other
     // writer until the schema was checked against the documentation.
-    hookEntry.hooks = [
-      typeof hookCommand === 'object' ? hookCommand : { type: 'command', command: hookCommand },
-    ];
-
-    if (impl.timeout) {
-      hookEntry.timeout = impl.timeout;
+    // `timeout` belongs to the handler, not the matcher group.
+    const handler: Record<string, unknown> =
+      typeof hookCommand === 'object' ? { ...hookCommand } : { type: 'command', command: hookCommand };
+    if (impl.timeout && handler.timeout === undefined) {
+      handler.timeout = impl.timeout;
     }
+    hookEntry.hooks = [handler];
 
     // Remove existing hook for this recipe if any
     const existingHooks = settings.hooks[event] ?? [];
-    const filtered = existingHooks.filter((h: unknown) => {
-      if (typeof h === 'object' && h !== null) {
-        return (h as Record<string, unknown>)._recipeId !== recipe.id;
-      }
-      return true;
-    });
+    const filtered = existingHooks.filter((h: unknown) => !this.isRecipeHookEntry(h, recipe));
 
     filtered.push(hookEntry);
     settings.hooks[event] = filtered;
@@ -711,6 +706,33 @@ export class RecipesService {
         error: error instanceof Error ? error.message : 'Failed to write settings',
       };
     }
+  }
+
+  /**
+   * True when a settings.json matcher group was written for `recipe`: either a
+   * legacy entry tagged `_recipeId`, or one whose handler is the recipe's own
+   * command or prompt.
+   */
+  private isRecipeHookEntry(entry: unknown, recipe: AutomationRecipe): boolean {
+    if (typeof entry !== 'object' || entry === null) return false;
+    const group = entry as { _recipeId?: unknown; hooks?: unknown };
+    if (group._recipeId === recipe.id) return true;
+    if (!Array.isArray(group.hooks)) return false;
+    const raw = this.buildCommand(recipe, this.getDefaultOptions(recipe));
+    let expectedPrompt: string | undefined;
+    if (raw.startsWith('{')) {
+      try {
+        expectedPrompt = (JSON.parse(raw) as { prompt?: string }).prompt;
+      } catch {
+        // Not JSON after all: compare as a command.
+      }
+    }
+    return group.hooks.some((h: unknown) => {
+      if (typeof h !== 'object' || h === null) return false;
+      const handler = h as { command?: unknown; prompt?: unknown };
+      if (expectedPrompt !== undefined) return handler.prompt === expectedPrompt;
+      return handler.command === raw;
+    });
   }
 
   /**
@@ -729,16 +751,11 @@ export class RecipesService {
       return { success: true }; // Nothing to remove
     }
 
-    // Remove hooks tagged with this recipe ID
+    // Remove this recipe's entries (and legacy `_recipeId`-tagged ones)
     for (const event of Object.keys(settings.hooks)) {
       const eventHooks = settings.hooks[event];
-      if (eventHooks) {
-        settings.hooks[event] = eventHooks.filter((h: unknown) => {
-          if (typeof h === 'object' && h !== null) {
-            return (h as Record<string, unknown>)._recipeId !== recipe.id;
-          }
-          return true;
-        });
+      if (Array.isArray(eventHooks)) {
+        settings.hooks[event] = eventHooks.filter((h: unknown) => !this.isRecipeHookEntry(h, recipe));
       }
     }
 

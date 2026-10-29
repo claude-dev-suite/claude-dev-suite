@@ -62,6 +62,12 @@ const SENSITIVE_FIELDS = new Set([
   'credit_card',
   'cvv',
   'ssn',
+  // The install/reinstall bodies carry the wizard's MCP env values under
+  // `envVars`, keyed by variable name — `DATABASE_URL` matches nothing above.
+  // Redact the whole map rather than guess which names are credentials.
+  'envvars',
+  'database_url',
+  'database_urls',
 ]);
 
 /**

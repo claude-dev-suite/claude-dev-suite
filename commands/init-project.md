@@ -3,6 +3,7 @@ name: init-project
 description: Launch the dev-suite dashboard to configure a project for one or more AI coding assistants.
 allowed-tools: Bash
 argument-hint: "[project-path]"
+disable-model-invocation: true
 ---
 
 # /init-project - Configure a project
@@ -67,7 +68,7 @@ Then, per selected assistant:
 
 | Target | Files |
 |--------|-------|
-| `claude-code` | `CLAUDE.md`, `.mcp.json`, `.claude/rules/`, `.claude/commands/`, `.claude/settings.json` |
+| `claude-code` | `CLAUDE.md`, `.mcp.json`, `.claude/rules/`, `.claude/settings.json`, slash commands as `.claude/skills/<name>/` |
 | `copilot` | `.vscode/mcp.json`, `.github/mcp.json`, `.github/instructions/` |
 | `cursor` | `.cursor/mcp.json`, `.cursor/rules/` |
 | `gemini` | `.gemini/settings.json`, `.gemini/agents/`, `.agents/skills/` |

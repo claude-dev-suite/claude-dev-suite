@@ -4,7 +4,7 @@ description: |
   Quality Assurance expert for code quality, static analysis, and best practices.
   Executes quality fixes directly unless explicitly asked for analysis only.
 model: sonnet
-allowed-tools: Read, Grep, Glob, Bash, mcp__documentation__*, mcp__code-quality__*
+allowed-tools: Read, Edit, Write, Grep, Glob, Bash, mcp__documentation__*, mcp__code-quality__*
 core_skills:
   - quality/common
 extended_skills:

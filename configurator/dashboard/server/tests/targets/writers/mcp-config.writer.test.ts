@@ -316,3 +316,103 @@ describe('portable output', () => {
 function path_isAbsolutish(p: string): boolean {
   return p.startsWith('/') || /^[A-Za-z]:/.test(p);
 }
+
+/**
+ * Secret-env launcher: with `secretLauncher` set, no surface carries the
+ * secret — neither the literal nor a `${VAR}` reference, which an assistant
+ * would expand from one machine-wide environment shared by every project.
+ */
+describe('secret-env launcher output', () => {
+  const SECRET = 'postgres://u:pw@h:5432/db';
+  const LAUNCHED: Record<string, McpServerEntry> = {
+    'database-query': {
+      command: 'node',
+      args: ['C:\\work\\proj\\.mcp-servers\\database-query\\dist\\index.js'],
+      env: { DATABASE_URL: SECRET, DB_POOL_SIZE: '5' },
+      entryRelPath: '.mcp-servers/database-query/dist/index.js',
+      secretEnvNames: ['DATABASE_URL'],
+      secretLauncher: {
+        storeId: 'proj-0123456789abcdef',
+        relPath: '.mcp-servers/secret-env-launch.mjs',
+        absPath: 'C:\\work\\proj\\.mcp-servers\\secret-env-launch.mjs',
+      },
+    },
+    documentation: {
+      command: 'node',
+      args: ['C:\\work\\proj\\.mcp-servers\\documentation\\dist\\index.js'],
+      env: { KB_BRANCH: 'main' },
+      entryRelPath: '.mcp-servers/documentation/dist/index.js',
+      secretEnvNames: [],
+      secretLauncher: {
+        storeId: 'proj-0123456789abcdef',
+        relPath: '.mcp-servers/secret-env-launch.mjs',
+        absPath: 'C:\\work\\proj\\.mcp-servers\\secret-env-launch.mjs',
+      },
+    },
+  };
+
+  const entryOf = (json: string, key = 'mcpServers') => JSON.parse(json)[key]['database-query'];
+
+  it('Claude Code: node + launcher + store id + names + server entry, and no secret key in env', () => {
+    const json = writeClaudeCodeMcpConfig(LAUNCHED);
+    const entry = entryOf(json);
+    expect(entry.command).toBe('node');
+    expect(entry.args).toEqual([
+      '${CLAUDE_PROJECT_DIR:-.}/.mcp-servers/secret-env-launch.mjs',
+      'proj-0123456789abcdef',
+      'DATABASE_URL',
+      '${CLAUDE_PROJECT_DIR:-.}/.mcp-servers/database-query/dist/index.js',
+    ]);
+    expect(entry.env).toEqual({ DB_POOL_SIZE: '5' });
+    expect(json).not.toContain(SECRET);
+    expect(json).not.toContain('${DATABASE_URL}');
+  });
+
+  it('leaves a server without secrets exactly as before', () => {
+    const doc = JSON.parse(writeClaudeCodeMcpConfig(LAUNCHED)).mcpServers.documentation;
+    expect(doc.args).toEqual(['${CLAUDE_PROJECT_DIR:-.}/.mcp-servers/documentation/dist/index.js']);
+    expect(doc.env).toEqual({ KB_BRANCH: 'main' });
+  });
+
+  it('every JSON surface uses the launcher with its own root token, and carries no secret', () => {
+    const cases: Array<[string, string, string | undefined]> = [
+      [writeCursorMcpConfig(LAUNCHED), 'mcpServers', '${workspaceFolder}'],
+      [writeVsCodeMcpConfig(LAUNCHED), 'servers', '${workspaceFolder}'],
+      [writeCopilotCliMcpConfig(LAUNCHED), 'mcpServers', undefined],
+      [writeKimiMcpConfig(LAUNCHED), 'mcpServers', undefined],
+    ];
+    for (const [json, key, token] of cases) {
+      const entry = entryOf(json, key);
+      const prefix = token ? `${token}/` : '';
+      expect(entry.args[0]).toBe(`${prefix}.mcp-servers/secret-env-launch.mjs`);
+      expect(entry.args.slice(1, 3)).toEqual(['proj-0123456789abcdef', 'DATABASE_URL']);
+      expect(entry.args[3]).toBe(`${prefix}.mcp-servers/database-query/dist/index.js`);
+      expect(entry.env).toEqual({ DB_POOL_SIZE: '5' });
+      expect(json).not.toContain(SECRET);
+      expect(json).not.toMatch(/\$\{?(env:)?DATABASE_URL\}?/);
+    }
+  });
+
+  it('falls back to the absolute launcher path when it is not inside the project', () => {
+    const outside: Record<string, McpServerEntry> = {
+      'database-query': {
+        ...LAUNCHED['database-query']!,
+        entryRelPath: undefined,
+        args: ['/main/.mcp-servers/database-query/dist/index.js'],
+        secretLauncher: { storeId: 'main-0123456789abcdef', absPath: '/main/.mcp-servers/secret-env-launch.mjs' },
+      },
+    };
+    const entry = entryOf(writeClaudeCodeMcpConfig(outside));
+    expect(entry.args).toEqual([
+      '/main/.mcp-servers/secret-env-launch.mjs',
+      'main-0123456789abcdef',
+      'DATABASE_URL',
+      '/main/.mcp-servers/database-query/dist/index.js',
+    ]);
+  });
+
+  it('without a launcher on disk, the reference rendering is unchanged', () => {
+    const noLauncher = { 'database-query': { ...LAUNCHED['database-query']!, secretLauncher: undefined } };
+    expect(entryOf(writeClaudeCodeMcpConfig(noLauncher)).env.DATABASE_URL).toBe('${DATABASE_URL}');
+  });
+});

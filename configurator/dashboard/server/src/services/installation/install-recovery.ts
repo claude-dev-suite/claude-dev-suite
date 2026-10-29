@@ -124,7 +124,12 @@ export function recoverEnvVars(
       const env = (entry as { env?: unknown }).env;
       if (!env || typeof env !== 'object') continue;
       for (const [key, value] of Object.entries(env as Record<string, unknown>)) {
-        if (typeof value === 'string' && value.length > 0 && !out[key]) out[key] = value;
+        if (typeof value !== 'string' || value.length === 0 || out[key]) continue;
+        // `${DATABASE_URL}` is what a config written by the reference renderer
+        // holds: a pointer, not a value. Recovering it would store the literal
+        // string "${DATABASE_URL}" as the project's credential.
+        if (isEnvReference(value)) continue;
+        out[key] = value;
       }
     }
   }
@@ -141,7 +146,8 @@ export function recoverEnvVars(
         for (const line of section.split('\n').slice(1)) {
           const kv = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"((?:[^"\\]|\\.)*)"/);
           if (kv?.[1] && kv[2] !== undefined && !out[kv[1]]) {
-            out[kv[1]] = kv[2].replace(/\\(.)/g, '$1');
+            const value = kv[2].replace(/\\(.)/g, '$1');
+            if (!isEnvReference(value)) out[kv[1]] = value;
           }
         }
       }
@@ -157,6 +163,15 @@ export function recoverEnvVars(
   return out;
 }
 
+/**
+ * Whether a config value is an env *reference* rather than a value: `${VAR}`,
+ * `${VAR:-x}`, `${env:VAR}` (Claude Code, Cursor) or `$VAR` (Gemini).
+ */
+export function isEnvReference(value: string): boolean {
+  const v = value.trim();
+  return /^\$\{[^}]+\}$/.test(v) || /^\$[A-Za-z_][A-Za-z0-9_]*$/.test(v);
+}
+
 /** The dev-suite checkout, or `null` when it cannot be resolved (never throws). */
 function resolveDevSuiteDir(): string | null {
   try {
@@ -170,11 +185,11 @@ function resolveDevSuiteDir(): string | null {
  * One-shot migration: any secret recovered from a config file, and not already
  * in the store, is written to the store.
  *
- * Runs on every recovery but writes only when something new appears, so it is
- * idempotent and costs one file read per call after the first. The config file
- * keeps its literal value — the assistants dev-suite supports do not uniformly
- * document `${env:VAR}` interpolation, so removing it would break the servers —
- * which is why the `.gitignore` block remains for exactly those files.
+ * Runs on every recovery but writes only when something new appears (or when
+ * the store is a legacy plaintext record on a platform that encrypts), so it is
+ * idempotent. The literal leaves the config through the install or materialize
+ * that follows this recovery: with the value in the store, the writers start
+ * the server through the secret-env launcher and write no secret at all.
  */
 function migrateSecretsToStore(
   projectPath: string,
@@ -194,17 +209,23 @@ function migrateSecretsToStore(
   }
 
   const names = Object.keys(migrating);
-  if (names.length === 0) return;
+  // Nothing new, and the record is already in its at-rest form: nothing to do.
+  if (names.length === 0 && !store.isLegacyPlaintext(projectPath)) return;
 
   try {
+    // `merge` always re-writes, so a legacy plaintext record comes out
+    // encrypted even when `migrating` is empty.
     store.merge(projectPath, migrating);
-    logger.info('Migrated secrets from MCP config into the protected store', {
+    logger.info('Migrated secrets into the protected store', {
       context: { names, projectPath },
     });
   } catch (error: unknown) {
     // A failed migration must never fail the recovery — the values are already
     // in `recovered`, and the install can proceed exactly as it did before.
-    logger.warn('Could not migrate recovered secrets into the store', { error });
+    // Message only: an error object could carry context nobody audited.
+    logger.warn('Could not migrate recovered secrets into the store', {
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 }
 

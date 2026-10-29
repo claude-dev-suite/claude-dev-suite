@@ -48,6 +48,13 @@ import {
   isOwnedSkillDirOrTracked,
   trackedSkillPathsFrom,
 } from './skill-ownership.js';
+import {
+  buildCatalogSkillIndex,
+  isLegacyDevSuiteSkill,
+  isDevSuiteProject,
+  backupLegacySkillDir,
+  type CatalogSkillIndex,
+} from './legacy-skills.js';
 import { targetPaths } from '../targets/target-paths.js';
 import { AGENTS_SKILLS_DIR, agentsSkillsReaders, type TargetId } from '../targets/target-layout.js';
 import type { InstallPlan } from '../targets/target-adapter.js';
@@ -63,6 +70,19 @@ export class SubstrateInstaller {
   private projectRoot = '';
   /** Agent ids whose destination file belonged to the user and was left alone. */
   private preservedAgents: string[] = [];
+  private devSuiteDir = '';
+  /** Built on first need: only an unowned, untracked skill folder requires it. */
+  private catalogIndex: CatalogSkillIndex | undefined;
+  /** MCP servers this install configures; agents may only reference these. */
+  private installedMcpServers: readonly string[] = [];
+
+  /** Set per install: the project already carries a dev-suite record. */
+  private projectIsDevSuite = false;
+
+  private catalog(): CatalogSkillIndex {
+    this.catalogIndex ??= buildCatalogSkillIndex(this.devSuiteDir);
+    return this.catalogIndex;
+  }
 
   /** Agent files preserved by the last `install()` call, for the caller to report. */
   get preserved(): readonly string[] {
@@ -89,6 +109,10 @@ export class SubstrateInstaller {
     this.acknowledgedFileHashes = plan.acknowledgedFileHashes;
     this.projectRoot = plan.projectPath;
     this.preservedAgents = [];
+    this.devSuiteDir = devSuiteDir;
+    this.catalogIndex = undefined;
+    this.projectIsDevSuite = isDevSuiteProject(projectPath);
+    this.installedMcpServers = plan.mcpServers;
 
     // Route the mkdir sinks through the guard too: an unvalidated mkdir into a
     // symlinked `.claude` was how a junction redirected the whole substrate.
@@ -269,6 +293,12 @@ export class SubstrateInstaller {
    * assistants legitimately write into.
    *
    * Files at the top level (e.g. `_README.md`) are preserved, as is `custom/`.
+   *
+   * One more class is removed: a folder an install wrote before sentinels and
+   * per-directory tracking existed. It is recognised by content — frontmatter
+   * `name:` and `description:` both matching a catalog skill
+   * (`legacy-skills.ts`) — and backed up first. A hand-written skill never
+   * matches, so it is still preserved.
    */
   private cleanStaleSkills(
     skillsDir: string,
@@ -289,8 +319,26 @@ export class SubstrateInstaller {
       const fullPath = validatePathWithinBase(path.join(skillsDir, entry.name), skillsDir, false);
       const rel = `${relSkillsDir}/${entry.name}`;
       if (!isOwnedSkillDirOrTracked(fullPath, rel, trackedSkillPaths)) {
-        preserved++;
-        continue;
+        if (!fs.existsSync(path.join(fullPath, 'SKILL.md'))) {
+          // Not a skill itself: possibly a category folder from the old nested
+          // layout (`<category>/<name>/SKILL.md`), which Claude Code never
+          // discovers. Migrate by removing our copies inside it; the flat copy
+          // is written by the install that follows.
+          const nested = this.cleanNestedLegacySkills(fullPath, rel, trackedSkillPaths, 1, entry.name);
+          removed += nested.removed;
+          preserved += nested.preserved;
+          continue;
+        }
+        const legacy = this.devSuiteDir !== ''
+          && isLegacyDevSuiteSkill(fullPath, this.catalog(), { projectIsDevSuite: this.projectIsDevSuite })
+          && backupLegacySkillDir(this.projectRoot, rel, fullPath);
+        if (!legacy) {
+          preserved++;
+          continue;
+        }
+        logger.info('Removing an untracked dev-suite skill folder from an older install', {
+          context: { folder: rel },
+        });
       }
       try {
         fs.rmSync(fullPath, { recursive: true, force: true });
@@ -308,6 +356,71 @@ export class SubstrateInstaller {
         context: { skillsDir, removed, preservedUserFolders: preserved },
       });
     }
+  }
+
+  /**
+   * Migrate the legacy nested layout: inside a non-skill folder under the skills
+   * root, remove every skill directory that is ours — sentinel, manifest entry,
+   * or an untracked byte copy of a catalog skill (backed up first) — and then
+   * the folder itself if that left it empty. Anything else, including a
+   * hand-written skill and any file, is preserved and keeps the folder alive.
+   */
+  private cleanNestedLegacySkills(
+    dir: string,
+    relDir: string,
+    trackedSkillPaths: ReadonlySet<string>,
+    depth: number,
+    /** This folder's path below the skills root, e.g. `animation`. */
+    nestedDir: string
+  ): { removed: number; preserved: number } {
+    let removed = 0;
+    let preserved = 0;
+    if (depth > 4) return { removed, preserved };
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return { removed, preserved };
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name === 'custom' || !validateEntryName(entry.name)) continue;
+      const fullPath = validatePathWithinBase(path.join(dir, entry.name), dir, false);
+      const rel = `${relDir}/${entry.name}`;
+      if (!fs.existsSync(path.join(fullPath, 'SKILL.md'))) {
+        const inner = this.cleanNestedLegacySkills(
+          fullPath, rel, trackedSkillPaths, depth + 1, `${nestedDir}/${entry.name}`
+        );
+        removed += inner.removed;
+        preserved += inner.preserved;
+        continue;
+      }
+      const ours = isOwnedSkillDirOrTracked(fullPath, rel, trackedSkillPaths)
+        || (this.devSuiteDir !== ''
+          && isLegacyDevSuiteSkill(fullPath, this.catalog(), {
+            nestedPath: `${nestedDir}/${entry.name}`,
+            projectIsDevSuite: this.projectIsDevSuite,
+          })
+          && backupLegacySkillDir(this.projectRoot, rel, fullPath));
+      if (!ours) {
+        preserved++;
+        continue;
+      }
+      try {
+        fs.rmSync(fullPath, { recursive: true, force: true });
+        removed++;
+        logger.info('Removed a nested dev-suite skill folder (legacy layout)', { context: { folder: rel } });
+      } catch (error: unknown) {
+        logger.warn('Failed to remove nested legacy skill folder', { error, context: { folder: rel } });
+      }
+    }
+    if (removed > 0) {
+      try {
+        if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+      } catch {
+        // Leaving an empty folder behind is harmless.
+      }
+    }
+    return { removed, preserved };
   }
 
   /**
@@ -364,23 +477,40 @@ export class SubstrateInstaller {
 
     const paths = targetPaths(projectPath);
     const skillsDestRoot = paths.skillsDir;
-    let safeDest: string;
-    try {
-      safeDest = validatePathWithinBase(path.join(skillsDestRoot, flatName), skillsDestRoot, false);
-    } catch {
-      logger.warn('Flattened skill path failed validation', { context: { skillPath, flatName } });
-      return null;
-    }
+    const resolveDest = (name: string): string | null => {
+      try {
+        return validatePathWithinBase(path.join(skillsDestRoot, name), skillsDestRoot, false);
+      } catch {
+        logger.warn('Flattened skill path failed validation', { context: { skillPath, flatName: name } });
+        return null;
+      }
+    };
+    let safeDest = resolveDest(flatName);
+    if (!safeDest) return null;
 
-    if (fs.existsSync(safeDest) && !fs.existsSync(path.join(safeDest, 'SKILL.md'))) {
-      // Something else already occupies this flattened name and it is not a
-      // skill. Claiming the name anyway would put it in the agent's `skills:`
-      // frontmatter while nothing resolves it, and cleanStaleSkills never
-      // touches a directory without a SKILL.md, so it would never self-heal.
-      logger.warn('Flattened skill name is occupied by a non-skill directory — skill omitted', {
-        context: { skillPath, flatName },
+    if (fs.existsSync(safeDest)) {
+      // cleanStaleSkills already removed every folder that is ours (sentinel,
+      // manifest, or an untracked copy of a catalog skill), so whatever still
+      // occupies this name belongs to the user or another tool. Claiming the
+      // name anyway put that folder — with its own `name:` — in the agent's
+      // `skills:` preload, so the preload resolved to someone else's skill or to
+      // nothing. Install ours beside it under a suffixed name instead, keeping
+      // directory name == frontmatter name == the name the agent references.
+      const suffix = crypto.createHash('sha1').update(`occupied:${skillPath}`).digest('hex').slice(0, 6);
+      const max = 64 - suffix.length - 1;
+      const alt = `${flatName.slice(0, max).replace(/-+$/, '')}-${suffix}`;
+      const altDest = resolveDest(alt);
+      if (!altDest || fs.existsSync(altDest)) {
+        logger.warn('Flattened skill name is occupied by a folder dev-suite does not own — skill omitted', {
+          context: { skillPath, flatName },
+        });
+        return null;
+      }
+      logger.warn('Flattened skill name is occupied by a folder dev-suite does not own — installed under a suffixed name', {
+        context: { skillPath, flatName, installedAs: alt },
       });
-      return null;
+      flatName = alt;
+      safeDest = altDest;
     }
 
     if (!fs.existsSync(safeDest)) {
@@ -458,6 +588,7 @@ export class SubstrateInstaller {
       const installedContent = toInstalledAgentContent(agentContent, {
         installedSkillFlatNames: installedFlat,
         grantSkillTool: true,
+        installedMcpServers: this.installedMcpServers,
       });
       // `.claude/agents/<id>.md` may be the user's own — Copilot and Cursor read
       // this directory too, so people hand-write agents in it. Only replace a
@@ -581,6 +712,7 @@ export class SubstrateInstaller {
         installedSkillFlatNames: installedFlat,
         extraMcpServers: ['skill-loader'],
         grantSkillTool: true,
+        installedMcpServers: this.installedMcpServers,
       });
       // `.claude/agents/<id>.md` may be the user's own — Copilot and Cursor read
       // this directory too, so people hand-write agents in it. Only replace a
@@ -645,7 +777,7 @@ export class SubstrateInstaller {
     _lazySkillPaths: Map<string, string>,
     preloadedSkillPaths: Set<string>,
     skillsDir: string,
-    devSuiteDir: string,
+    _devSuiteDir: string,
     projectPath: string,
     manifest: InstallManifest,
     extendedManifest: ExtendedManifest | undefined
@@ -682,9 +814,11 @@ export class SubstrateInstaller {
     lines.push('');
 
     lines.push(
-      '> **Runtime requirement**: the `skill-loader` MCP server reads',
-      `> \`DEV_SUITE_ROOT\` (set to \`${devSuiteDir}\` in \`${paths.relMcpConfigFile}\`) to`,
-      '> resolve non-preloaded skill bodies on demand.'
+      'Runtime requirement: the `skill-loader` MCP server resolves',
+      'non-preloaded skill bodies from the dev-suite catalog bundled with its',
+      '`.mcp-servers/skill-loader/` install. If skills cannot be found, re-run',
+      'the dev-suite installer (Sync) for this project. Setting `DEV_SUITE_ROOT`',
+      'in the environment points it at a dev-suite checkout instead.'
     );
     lines.push('');
 

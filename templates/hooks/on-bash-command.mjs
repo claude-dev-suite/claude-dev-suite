@@ -9,9 +9,9 @@
  * silently did nothing. Node is already required to run dev-suite's MCP servers.
  *
  * Usage
- *   node .claude/hooks/on-bash-command.mjs [filters] --log <file>
- *   node .claude/hooks/on-bash-command.mjs [filters] --block "<reason>"
- *   node .claude/hooks/on-bash-command.mjs [filters] -- <command> [args...]
+ *   node "$CLAUDE_PROJECT_DIR"/.claude/hooks/on-bash-command.mjs [filters] --log <file>
+ *   node "$CLAUDE_PROJECT_DIR"/.claude/hooks/on-bash-command.mjs [filters] --block "<reason>"
+ *   node "$CLAUDE_PROJECT_DIR"/.claude/hooks/on-bash-command.mjs [filters] -- <command> [args...]
  *
  * Filters
  * Matching

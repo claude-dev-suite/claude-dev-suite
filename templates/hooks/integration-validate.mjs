@@ -11,7 +11,7 @@
  * one model call per subagent.
  *
  * Usage (registered in .claude/settings.json):
- *   node .claude/hooks/integration-validate.mjs <level>
+ *   node "$CLAUDE_PROJECT_DIR"/.claude/hooks/integration-validate.mjs <level>
  * where <level> is:
  *   block  — exit 2 so Claude continues the turn and runs the validation (default)
  *   warn   — note it to the user via systemMessage; the model never sees it

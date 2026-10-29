@@ -210,29 +210,18 @@ describe('Tier 2 — install pipeline invariants', () => {
     expect(agentsMd).not.toContain('## Commands');
   });
 
-  it('lists the commands actually installed when Claude Code is a target', async () => {
-    // The shared mock dev-suite has no `commands/` catalog; the section is
-    // derived from it, so this test supplies one.
+  it('does not duplicate the / menu with a Commands section for Claude Code', async () => {
+    // Commands install as skills, which Claude Code already lists in its `/`
+    // menu; a second list in AGENTS.md only costs always-on context.
     const commandsSrc = path.join(devSuiteDir, 'commands');
     fs.mkdirSync(commandsSrc, { recursive: true });
     fs.writeFileSync(path.join(commandsSrc, 'reconfigure.md'), '# Reconfigure');
-    fs.writeFileSync(path.join(commandsSrc, 'show-config.md'), '# Show config');
 
     await install(['claude-code']);
 
     const agentsMd = fs.readFileSync(path.join(projectDir, 'AGENTS.md'), 'utf-8');
-    expect(agentsMd).toContain('## Commands');
-
-    const commandsDir = path.join(projectDir, '.claude', 'commands');
-    const installedNames = fs
-      .readdirSync(commandsDir)
-      .filter(f => f.endsWith('.md'))
-      .map(f => f.replace(/\.md$/, ''));
-
-    expect(installedNames.length).toBeGreaterThan(0);
-    for (const name of installedNames) {
-      expect(agentsMd).toContain(`/${name}`);
-    }
+    expect(agentsMd).not.toContain('## Commands');
+    expect(fs.existsSync(path.join(projectDir, '.claude', 'skills', 'reconfigure', 'SKILL.md'))).toBe(true);
   });
 
   // ── 20: the client contract matches the real response ──

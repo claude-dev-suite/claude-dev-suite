@@ -133,6 +133,24 @@ export interface McpServerEntry {
    * disk, so such a file continues to be ignored.
    */
   secretEnvNames?: string[];
+  /**
+   * Start this server through the secret-env launcher
+   * (`templates/mcp-secret-env/launch.mjs`, installed into `.mcp-servers/`).
+   *
+   * Set only when the launcher file is actually on disk. When it is, and the
+   * entry has `secretEnvNames`, every writer emits the launcher as the first
+   * argument and leaves the secret out of the config entirely — no literal and
+   * no `${VAR}` reference, since an assistant expands a reference from one
+   * machine-wide environment shared by every project.
+   */
+  secretLauncher?: {
+    /** `~/.dev-suite/env/<storeId>.json` — see installation/secret-store.ts. */
+    storeId: string;
+    /** Project-relative POSIX path, when the launcher is inside the project. */
+    relPath?: string;
+    /** Absolute path, used only when there is no `relPath`. */
+    absPath: string;
+  };
 }
 
 /** A primitive the target could not receive, and why. */

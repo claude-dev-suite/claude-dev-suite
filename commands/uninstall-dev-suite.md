@@ -2,6 +2,7 @@
 name: uninstall-dev-suite
 description: Remove dev-suite components from a project. Only removes tracked components, preserves user content.
 allowed-tools: Bash
+disable-model-invocation: true
 ---
 
 # Uninstall Dev-Suite

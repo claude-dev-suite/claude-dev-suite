@@ -15,7 +15,7 @@
 
 import * as fs from 'fs';
 import type { Agent } from '../../types.js';
-import { getCategoryPaths, isAlwaysOnCategory } from './category-paths.js';
+import { getCategoryPaths, isAlwaysOnCategory, AGENTS_WITHOUT_PATH_RULE } from './category-paths.js';
 import { targetPaths } from '../targets/target-paths.js';
 import { writeManagedFile } from './managed-file.js';
 import { getTargetLayout, type TargetId } from '../targets/target-layout.js';
@@ -68,7 +68,7 @@ export function computePathScopedRuleSpecs(installedAgents: Agent[]): PathScoped
   const byCategory = new Map<string, Agent[]>();
   for (const agent of installedAgents) {
     const cat = agent.category as string;
-    if (isAlwaysOnCategory(cat)) continue;
+    if (isAlwaysOnCategory(cat) || AGENTS_WITHOUT_PATH_RULE.has(agent.id)) continue;
     const bucket = byCategory.get(cat) ?? [];
     bucket.push(agent);
     byCategory.set(cat, bucket);

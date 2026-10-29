@@ -3,6 +3,7 @@ name: generate
 description: Generate code components based on current stack configuration
 allowed-tools: Read, Write, Edit, Glob, Bash
 argument-hint: <type> <name> [options]
+disable-model-invocation: true
 ---
 
 # Code Generator

@@ -2,6 +2,7 @@
 name: ui-wizard
 description: Launch the Dev-Suite Configurator dashboard for the current project
 allowed-tools: Bash
+disable-model-invocation: true
 ---
 
 Launch the Dev-Suite configuration dashboard for the current project.

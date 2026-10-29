@@ -46,8 +46,20 @@ import {
   splitSecretEnvVars,
   secretEnvStore,
 } from './installation/secret-store.js';
+import {
+  SECRET_LAUNCHER_REL_PATH,
+  attachSecretLauncher,
+  installSecretLauncher,
+} from './installation/secret-env-launcher.js';
 import { detectWorktree } from './installation/worktree.js';
 import { loadManifest } from './upgrade/upgrade-utils.js';
+import { DEV_SUITE_VERSION } from '../utils/dev-suite-version.js';
+import {
+  findLegacyAdoptions,
+  backupLegacyAdoptions,
+  isLegacyInstall,
+  readLegacySelection,
+} from './installation/legacy-adopt.js';
 import { scanDrift } from './installation/drift.service.js';
 import { trackManifestFile, carryForwardAcknowledgements } from './installation/manifest-tracking.js';
 import {
@@ -315,7 +327,9 @@ export class InstallationService {
 
     // Create extended manifest with hash tracking for upgrade system
     const extendedManifest: ExtendedManifest = {
-      version: '1.0.0',
+      // The running build, not a literal: the Updates panel compares this
+      // against the available version, and a frozen '1.0.0' hid every upgrade.
+      version: DEV_SUITE_VERSION,
       installedAt: new Date().toISOString(),
       projectPath,
       // An omitted `detectedStack` means "unchanged", not "none": the Manage-tab
@@ -333,7 +347,7 @@ export class InstallationService {
 
     // Legacy manifest for backward compatibility
     const manifest: InstallManifest = {
-      version: '1.0.0',
+      version: DEV_SUITE_VERSION,
       installedAt: new Date().toISOString(),
       projectPath,
       agents: [],
@@ -349,6 +363,17 @@ export class InstallationService {
     // it, and so the snapshot below reflects the same catalog the install saw.
     const allAgents = await this.agentsService.getAgents();
     const allMcpServers = await this.agentsService.getMcpServers();
+
+    // A pre-manifest install (`.dev-suite.json` only) left agents and commands
+    // nothing records as ours; without this they were preserved as hand-written
+    // forever. Fingerprinted ones are adopted — see legacy-adopt.ts.
+    const legacyAdoption = findLegacyAdoptions(projectPath, devSuiteDir);
+    for (const kept of legacyAdoption.preserved) {
+      logger.warn('Legacy file left in place: it does not look like dev-suite wrote it', {
+        context: { path: kept.path, reason: kept.reason },
+      });
+    }
+    const legacyMcp = isLegacyInstall(projectPath) ? readLegacySelection(projectPath).mcpServers : [];
 
     const plan: InstallPlan = {
       projectPath,
@@ -366,11 +391,11 @@ export class InstallationService {
       detectedStack: detectedStack ?? denormalizeStackInfo(carried.detectedStack),
       agentCatalog: allAgents,
       // Only what the previous install actually wrote — see the field's doc.
-      mcpCatalog: readPreviouslyManagedMcpServers(projectPath),
+      mcpCatalog: [...new Set([...readPreviouslyManagedMcpServers(projectPath), ...legacyMcp])],
       targets,
       // Read before the write phase: the manifest is rewritten last, so this is
       // the only chance to learn what the previous install owned.
-      previouslyManaged: readPreviouslyManagedPaths(projectPath),
+      previouslyManaged: new Set([...readPreviouslyManagedPaths(projectPath), ...legacyAdoption.adopted]),
       ...(() => {
         const { hashes, sectionHashes, acknowledged } = readPreviousFileHashes(projectPath);
         return {
@@ -413,6 +438,9 @@ export class InstallationService {
     }
 
     try {
+      // Adopted legacy files are about to be replaced: keep a copy first.
+      backupLegacyAdoptions(projectPath, legacyAdoption.adopted);
+
       // ---- Target-neutral writes ----
       // MCP server bundles are plain node packages; only the config file that
       // *references* them differs per assistant, so they are installed once here
@@ -664,6 +692,29 @@ export class InstallationService {
       logger.info('Lazy skill loading enabled — skill-loader MCP server added', {
         context: { skillLoaderDist, devSuiteRootOverride: userOverride ?? null },
       });
+    }
+
+    // Servers with a secret are started through the secret-env launcher, so no
+    // MCP config — committed or not — carries the value or a machine-wide
+    // `${VAR}` reference. Without a launcher in the catalog the writers keep
+    // the previous reference rendering.
+    if (Object.values(entries).some(e => (e.secretEnvNames?.length ?? 0) > 0)) {
+      const launcher = installSecretLauncher(plan.projectPath, plan.devSuiteDir);
+      if (launcher) {
+        attachSecretLauncher(
+          entries,
+          launcher,
+          secretEnvStore.getStoreId(plan.projectPath),
+          plan.projectPath
+        );
+        // Tracked, not typed 'mcp-server': reinstall reads every 'mcp-server'
+        // path as `.mcp-servers/<server>/…` and would erase it as an orphan.
+        this.trackFile(extendedManifest, plan.projectPath, SECRET_LAUNCHER_REL_PATH, 'generated', 'generated');
+      } else {
+        logger.warn('No secret-env launcher in the catalog; secrets fall back to env references', {
+          context: { devSuiteDir: plan.devSuiteDir },
+        });
+      }
     }
 
     return entries;

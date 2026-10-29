@@ -267,3 +267,32 @@ DB_POOL_SIZE = "5"
     expect(out).not.toContain('.env]');
   });
 });
+
+describe('writeCodexTomlMcp — secret-env launcher', () => {
+  it('starts the server through the launcher, with neither env_vars nor the literal', () => {
+    const out = writeCodexTomlMcp({
+      'database-query': {
+        command: 'node',
+        args: ['/abs/project/.mcp-servers/database-query/dist/index.js'],
+        env: { DATABASE_URL: 'postgres://u:pw@h/db', DB_POOL_SIZE: '5' },
+        entryRelPath: '.mcp-servers/database-query/dist/index.js',
+        secretEnvNames: ['DATABASE_URL'],
+        secretLauncher: {
+          storeId: 'project-0123456789abcdef',
+          relPath: '.mcp-servers/secret-env-launch.mjs',
+          absPath: '/abs/project/.mcp-servers/secret-env-launch.mjs',
+        },
+      },
+    });
+    expect(out).toBe(
+      `[mcp_servers.database-query]
+command = "node"
+args = [".mcp-servers/secret-env-launch.mjs", "project-0123456789abcdef", "DATABASE_URL", ".mcp-servers/database-query/dist/index.js"]
+[mcp_servers.database-query.env]
+DB_POOL_SIZE = "5"
+`
+    );
+    expect(out).not.toContain('postgres://');
+    expect(out).not.toContain('env_vars');
+  });
+});
