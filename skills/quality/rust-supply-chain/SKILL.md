@@ -21,6 +21,13 @@ allowed-tools: Read, Grep, Glob, Write, Edit
 
 > **Deep Knowledge**: Use `mcp__documentation__fetch_docs` with technology: `cargo-deny` or `rustsec`.
 
+## Reference Files
+
+Detailed reference material lives in sibling files — read only when the task needs it:
+
+- [quick-ref/ci-github-actions.md](quick-ref/ci-github-actions.md) — full GitHub Actions workflow for deny/audit/nextest/coverage; read when setting up CI.
+- [quick-ref/per-crate-config.md](quick-ref/per-crate-config.md) — Cargo.toml lints, rustfmt.toml, clippy.toml; read when tuning tools per crate.
+
 ## Overview
 
 Production Rust app needs:
@@ -284,135 +291,6 @@ cargo msrv verify                                            # verify advertised
 ```
 
 Useful for libraries with users on older toolchains.
-
-## CI Integration — GitHub Actions
-
-```yaml
-# .github/workflows/quality.yml
-name: Quality
-
-on: [push, pull_request]
-
-env:
-  CARGO_TERM_COLOR: always
-  RUSTFLAGS: "-D warnings"
-
-jobs:
-  check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Format
-        run: cargo fmt -- --check
-
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-
-      - name: Install cargo-binstall
-        uses: cargo-bins/cargo-binstall@main
-
-      - name: Install audit tools
-        run: cargo binstall -y cargo-deny cargo-audit cargo-machete
-
-      - name: cargo-deny
-        run: cargo deny --log-level error check
-
-      - name: cargo-audit
-        run: cargo audit
-
-      - name: cargo-machete
-        run: cargo machete
-
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Install nextest
-        uses: taiki-e/install-action@nextest
-
-      - name: Run tests
-        run: cargo nextest run --workspace --profile ci
-
-      - name: Upload JUnit
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-results
-          path: target/nextest/ci/junit.xml
-
-  coverage:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with: { components: llvm-tools-preview }
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Install llvm-cov + nextest
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-llvm-cov,cargo-nextest
-
-      - name: Generate coverage
-        run: cargo llvm-cov nextest --workspace --lcov --output-path lcov.info
-
-      - uses: codecov/codecov-action@v4
-        with:
-          files: lcov.info
-          token: ${{ secrets.CODECOV_TOKEN }}
-```
-
-## Per-Crate Configuration
-
-### `Cargo.toml` Lints
-
-```toml
-[lints.rust]
-unsafe_code = "forbid"                                     # disallow unsafe in this crate
-missing_docs = "warn"
-
-[lints.clippy]
-all = "warn"
-pedantic = "warn"
-nursery = "warn"
-cargo = "warn"
-
-# Allow specific
-module_name_repetitions = "allow"
-must_use_candidate = "allow"
-```
-
-### `rustfmt.toml`
-
-```toml
-edition = "2021"
-max_width = 100
-hard_tabs = false
-tab_spaces = 4
-imports_granularity = "Module"
-group_imports = "StdExternalCrate"
-reorder_imports = true
-use_field_init_shorthand = true
-```
-
-### `clippy.toml`
-
-```toml
-msrv = "1.85"
-cognitive-complexity-threshold = 30
-too-many-arguments-threshold = 8
-type-complexity-threshold = 250
-```
 
 ## Wallet App Quality Checklist
 

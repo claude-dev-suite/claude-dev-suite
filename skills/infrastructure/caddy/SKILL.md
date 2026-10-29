@@ -17,6 +17,13 @@ allowed-tools: Read, Grep, Glob, Write, Edit, Bash
 ---
 # Caddy v2 Core Knowledge
 
+## Reference Files
+
+Detailed reference material lives in sibling files — read only when the task needs it:
+
+- [quick-ref/multi-app.md](quick-ref/multi-app.md) — full Caddyfile for multiple domains/subdomains on one host; read when serving several apps.
+- [quick-ref/json-config.md](quick-ref/json-config.md) — JSON config alternative to the Caddyfile; read when generating config programmatically or via the admin API.
+
 ## Why Caddy
 
 Caddy v2 is the only production-grade reverse proxy that automatically obtains and
@@ -99,91 +106,6 @@ api.example.com api-v2.example.com {
 # Redirect www to non-www
 www.example.com {
     redir https://example.com{uri} permanent
-}
-```
-
----
-
-## Multi-App Server (Multiple Domains and Subdomains)
-
-```caddyfile
-{
-    email devops@company.com
-    admin localhost:2019
-}
-
-(common) {
-    encode zstd gzip
-    header {
-        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
-        X-Content-Type-Options "nosniff"
-        X-Frame-Options "SAMEORIGIN"
-        X-XSS-Protection "1; mode=block"
-        -Server
-    }
-}
-
-# Main marketing site (static files)
-company.com www.company.com {
-    redir https://company.com{uri} 308  # Permanent redirect www → apex
-    import common
-    root * /var/www/company
-    file_server
-    try_files {path} /index.html        # SPA fallback
-}
-
-# Node.js API backend
-api.company.com {
-    import common
-
-    reverse_proxy localhost:3001 {
-        health_uri   /health
-        health_interval 10s
-        health_timeout  5s
-        health_status   200
-
-        # Timeouts
-        transport http {
-            dial_timeout       5s
-            response_header_timeout 30s
-            keepalive          30s
-            keepalive_idle_conns 32
-        }
-
-        # Headers passed to upstream
-        header_up X-Real-IP {remote_host}
-        header_up X-Forwarded-Proto {scheme}
-        header_up X-Request-ID {http.request.uuid}
-        header_down -X-Powered-By    # Remove revealing header
-    }
-}
-
-# Python Django admin app
-admin.company.com {
-    import common
-    basicauth /* {
-        # htpasswd -nbB admin password | cut -d: -f2
-        admin $2y$10$...hashed_password_here...
-    }
-    reverse_proxy localhost:8000
-}
-
-# Grafana dashboard
-grafana.company.com {
-    import common
-    reverse_proxy localhost:3000 {
-        header_up Host {upstream_hostport}
-    }
-}
-
-# Static asset CDN edge (file server with aggressive caching)
-static.company.com {
-    import common
-    root * /var/www/static
-    file_server {
-        hide .git .env
-    }
-    header Cache-Control "public, max-age=31536000, immutable"
 }
 ```
 
@@ -404,58 +326,6 @@ EOF
 sudo systemctl daemon-reload
 sudo systemctl enable --now caddy
 sudo systemctl status caddy
-```
-
----
-
-## JSON Config (alternative to Caddyfile)
-
-For programmatic or API-driven configuration, Caddy accepts JSON directly.
-
-```json
-{
-  "admin": { "listen": "localhost:2019" },
-  "apps": {
-    "http": {
-      "servers": {
-        "main": {
-          "listen": [":443"],
-          "routes": [
-            {
-              "match": [{ "host": ["api.example.com"] }],
-              "handle": [
-                {
-                  "handler": "reverse_proxy",
-                  "upstreams": [{ "dial": "localhost:3000" }],
-                  "health_checks": {
-                    "active": { "uri": "/health", "interval": "10s", "timeout": "5s" }
-                  }
-                }
-              ]
-            }
-          ]
-        }
-      }
-    },
-    "tls": {
-      "automation": {
-        "policies": [
-          {
-            "subjects": ["api.example.com"],
-            "issuers": [{ "module": "acme", "email": "admin@example.com" }]
-          }
-        ]
-      }
-    }
-  }
-}
-```
-
-```bash
-# Load JSON config via API
-curl -X POST http://localhost:2019/load \
-  -H "Content-Type: application/json" \
-  -d @caddy.json
 ```
 
 ---
