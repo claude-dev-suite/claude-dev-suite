@@ -129,3 +129,13 @@ snapshot_date,path,count,uniques
 2026-11-23,"/claude-dev-suite/claude-dev-suite/tree/main/skills/gamedev",18,12
 2026-11-23,"/claude-dev-suite/claude-dev-suite/blob/main/skills/backend-frameworks/spring-modulith/SKILL.md",17,10
 2026-11-23,"/claude-dev-suite/claude-dev-suite/blob/main/skills/windows/driver-signing/SKILL.md",15,12
+2026-11-30,"/claude-dev-suite/claude-dev-suite",139,113
+2026-11-30,"/claude-dev-suite/claude-dev-suite/tree/main/skills",36,26
+2026-11-30,"/claude-dev-suite/claude-dev-suite/tree/main",32,27
+2026-11-30,"/claude-dev-suite/claude-dev-suite/blob/main/agents/core/architect.md",24,5
+2026-11-30,"/claude-dev-suite/claude-dev-suite/blob/main/skills/backend-frameworks/axum/SKILL.md",22,13
+2026-11-30,"/claude-dev-suite/claude-dev-suite/blob/main/skills/gamedev/2d-art/character-design/SKILL.md",22,13
+2026-11-30,"/claude-dev-suite/claude-dev-suite/blob/main/skills/testing/googletest/SKILL.md",18,12
+2026-11-30,"/claude-dev-suite/claude-dev-suite/tree/main/skills/gamedev",14,8
+2026-11-30,"/claude-dev-suite/claude-dev-suite/blob/main/skills/gamedev/unity-physics-anim/SKILL.md",11,10
+2026-11-30,"/claude-dev-suite/claude-dev-suite/blob/main/skills/backend-frameworks/spring-modulith/SKILL.md",11,5
