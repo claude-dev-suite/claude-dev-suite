@@ -139,3 +139,13 @@ snapshot_date,path,count,uniques
 2026-11-30,"/claude-dev-suite/claude-dev-suite/tree/main/skills/gamedev",14,8
 2026-11-30,"/claude-dev-suite/claude-dev-suite/blob/main/skills/gamedev/unity-physics-anim/SKILL.md",11,10
 2026-11-30,"/claude-dev-suite/claude-dev-suite/blob/main/skills/backend-frameworks/spring-modulith/SKILL.md",11,5
+2026-12-07,"/claude-dev-suite/claude-dev-suite",104,82
+2026-12-07,"/claude-dev-suite/claude-dev-suite/tree/main",35,31
+2026-12-07,"/claude-dev-suite/claude-dev-suite/tree/main/skills",22,16
+2026-12-07,"/claude-dev-suite/claude-dev-suite/blob/main/skills/backend-frameworks/axum/SKILL.md",19,14
+2026-12-07,"/claude-dev-suite/claude-dev-suite/blob/main/skills/gamedev/2d-art/character-design/SKILL.md",14,12
+2026-12-07,"/claude-dev-suite/claude-dev-suite/blob/main/skills/gamedev/unity-physics-anim/SKILL.md",13,13
+2026-12-07,"/claude-dev-suite/claude-dev-suite/blob/main/skills/testing/googletest/SKILL.md",11,8
+2026-12-07,"/claude-dev-suite/claude-dev-suite/blob/main/skills/messaging/rabbitmq/SKILL.md",11,7
+2026-12-07,"/claude-dev-suite/claude-dev-suite/blob/4a29f4a8e82844212ec6a4d4595c6460ab340e8f/skills/industrial/freelance-formats/SKILL.md",11,4
+2026-12-07,"/claude-dev-suite/claude-dev-suite/blob/main/skills/systems/security-architecture/SKILL.md",10,1
