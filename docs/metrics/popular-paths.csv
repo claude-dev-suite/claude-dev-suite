@@ -159,3 +159,13 @@ snapshot_date,path,count,uniques
 2026-12-15,"/claude-dev-suite/claude-dev-suite/blob/main/skills/backend-frameworks/spring-batch/SKILL.md",10,8
 2026-12-15,"/claude-dev-suite/claude-dev-suite/blob/main/skills/messaging/rabbitmq/SKILL.md",10,7
 2026-12-15,"/claude-dev-suite/claude-dev-suite/blob/4a29f4a8e82844212ec6a4d4595c6460ab340e8f/agents/industrial/freelance-engineer.md",10,3
+2026-12-21,"/claude-dev-suite/claude-dev-suite",121,87
+2026-12-21,"/claude-dev-suite/claude-dev-suite/tree/main",39,25
+2026-12-21,"/claude-dev-suite/claude-dev-suite/tree/main/skills",23,12
+2026-12-21,"/claude-dev-suite/claude-dev-suite/blob/main/skills/gamedev/unity-physics-anim/SKILL.md",18,14
+2026-12-21,"/claude-dev-suite/claude-dev-suite/blob/main/skills/backend-frameworks/axum/SKILL.md",17,14
+2026-12-21,"/claude-dev-suite/claude-dev-suite/issues",15,8
+2026-12-21,"/claude-dev-suite/claude-dev-suite/blob/main/skills/backend-frameworks/spring-modulith/SKILL.md",14,6
+2026-12-21,"/claude-dev-suite/claude-dev-suite/blob/main/skills/testing/junit/SKILL.md",14,6
+2026-12-21,"/claude-dev-suite/claude-dev-suite/blob/main/skills/messaging/rabbitmq/SKILL.md",10,8
+2026-12-21,"/claude-dev-suite/claude-dev-suite/blob/main/skills/testing/go-testing/SKILL.md",10,7
