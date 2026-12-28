@@ -169,3 +169,13 @@ snapshot_date,path,count,uniques
 2026-12-21,"/claude-dev-suite/claude-dev-suite/blob/main/skills/testing/junit/SKILL.md",14,6
 2026-12-21,"/claude-dev-suite/claude-dev-suite/blob/main/skills/messaging/rabbitmq/SKILL.md",10,8
 2026-12-21,"/claude-dev-suite/claude-dev-suite/blob/main/skills/testing/go-testing/SKILL.md",10,7
+2026-12-28,"/claude-dev-suite/claude-dev-suite",124,90
+2026-12-28,"/claude-dev-suite/claude-dev-suite/tree/main",43,28
+2026-12-28,"/claude-dev-suite/claude-dev-suite/blob/main/skills/gamedev/unity-physics-anim/SKILL.md",37,31
+2026-12-28,"/claude-dev-suite/claude-dev-suite/tree/main/skills",36,13
+2026-12-28,"/claude-dev-suite/claude-dev-suite/blob/main/skills/gamedev/2d-art/character-design/SKILL.md",23,20
+2026-12-28,"/claude-dev-suite/claude-dev-suite/tree/main/skills/gamedev",19,6
+2026-12-28,"/claude-dev-suite/claude-dev-suite/blob/main/skills/backend-frameworks/axum/SKILL.md",17,12
+2026-12-28,"/claude-dev-suite/claude-dev-suite/blob/main/skills/testing/go-testing/SKILL.md",16,10
+2026-12-28,"/claude-dev-suite/claude-dev-suite/blob/main/skills/windows/driver-signing/SKILL.md",14,10
+2026-12-28,"/claude-dev-suite/claude-dev-suite/blob/main/skills/backend-frameworks/spring-modulith/SKILL.md",14,6
