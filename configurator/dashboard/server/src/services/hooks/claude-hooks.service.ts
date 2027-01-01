@@ -33,6 +33,7 @@ import {
   INTEGRATION_VALIDATOR_TOOL_MATCHER,
   API_TOUCHED_MARKER_REL,
   HOOK_SCRIPT_RUNNER,
+  projectHookPath,
   DEFAULT_INTEGRATION_VALIDATION_LEVEL,
   type IntegrationValidationLevel,
 } from './hooks.constants.js';
@@ -57,9 +58,15 @@ import {
  */
 const SAFE_HOOK_COMMAND_PATTERN = /^[a-zA-Z0-9 _./@:=\-\[\]"',+]+$/;
 
+/** Exact text of the project-root token permitted inside a hook command. */
+const PROJECT_DIR_TOKEN = '"$CLAUDE_PROJECT_DIR"';
+
 function validateHookCommand(command: string): void {
   if (typeof command !== 'string') return;
-  if (!SAFE_HOOK_COMMAND_PATTERN.test(command)) {
+  // The one expansion allowed: the quoted project-root token Claude Code
+  // documents for hook commands. `$` stays forbidden everywhere else.
+  const probe = command.split(PROJECT_DIR_TOKEN).join('PROJECT_DIR');
+  if (!SAFE_HOOK_COMMAND_PATTERN.test(probe)) {
     throw new PathValidationError(
       'Hook command contains disallowed shell metacharacters. ' +
         'Only alphanumeric characters and _ . / @ : = - [ ] " \' , + are permitted.',
@@ -780,14 +787,14 @@ export class ClaudeHooksService {
     if (!Array.isArray(hooks.PostToolUse)) hooks.PostToolUse = [];
     hooks.PostToolUse.push({
       matcher: INTEGRATION_VALIDATOR_TOOL_MATCHER,
-      hooks: toHookHandlers([`${HOOK_SCRIPT_RUNNER} ${mark.relCommand}`]),
+      hooks: toHookHandlers([`${HOOK_SCRIPT_RUNNER} ${projectHookPath(mark.relCommand)}`]),
     });
 
     if (!Array.isArray(hooks.Stop)) hooks.Stop = [];
     hooks.Stop.push({
       // `Stop` takes no matcher. The level is an argument so one script covers
       // both modes and the setting stays visible in settings.json.
-      hooks: toHookHandlers([`${HOOK_SCRIPT_RUNNER} ${decide.relCommand} ${level}`]),
+      hooks: toHookHandlers([`${HOOK_SCRIPT_RUNNER} ${projectHookPath(decide.relCommand)} ${level}`]),
     });
 
     const writeResult = this.writeClaudeSettings(projectPath, settings);
@@ -914,8 +921,10 @@ export class ClaudeHooksService {
       targetPaths(projectPath).configDir, HOOK_SCRIPTS_SUBDIR, template.scriptFile
     );
 
-    // Register in settings.json using the local relative path
-    const localHookCmd = copied.relCommand;
+    // Register in settings.json, anchored at the project root and run through
+    // bash explicitly: the scripts are POSIX shell (no Node equivalent yet), and
+    // relying on the exec bit fails on Windows checkouts.
+    const localHookCmd = `bash ${projectHookPath(copied.relCommand)}`;
     const addResult = this.addClaudeHook(projectPath, {
       event: template.event,
       matcher: template.hooks[0]?.matcher,
@@ -981,7 +990,9 @@ export class ClaudeHooksService {
 
     const before = eventHooks.length;
     const filtered = eventHooks.filter(
-      (h) => !Array.isArray(h.hooks) || !h.hooks.some((entry) => handlerCommand(entry) === localHookCmd)
+      // Substring match: removes both the current anchored command and the bare
+      // relative path older installs wrote.
+      (h) => !Array.isArray(h.hooks) || !h.hooks.some((entry) => (handlerCommand(entry) ?? '').includes(localHookCmd))
     );
 
     if (filtered.length === before) {

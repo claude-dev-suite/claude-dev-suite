@@ -42,6 +42,17 @@
  * bytes actually on disk. So a project loses committability only on the
  * surfaces that genuinely cannot express the indirection, and only when a
  * secret is in play.
+ *
+ * **Secret-env launcher (preferred).** The reference column above is only the
+ * fallback now. A reference is expanded from the assistant's own environment,
+ * so one machine-wide `DATABASE_URL` would have to serve every project that
+ * uses the name. When the entry carries `secretLauncher` (the launcher file is
+ * on disk), every writer instead emits
+ * `node <root>/.mcp-servers/secret-env-launch.mjs <storeId> <NAMES> <entry>`
+ * and omits the secret keys from `env`: the launcher decrypts this project's
+ * values from `~/.dev-suite/env/<storeId>.json` at start-up. This needs no
+ * interpolation feature at all — it is an ordinary stdio `command`/`args` — so
+ * it applies to every surface, including the ones that had no indirection.
  */
 
 import type { McpServerEntry } from '../target-adapter.js';
@@ -71,6 +82,13 @@ export interface McpMergeOptions {
   previouslyManaged?: readonly string[];
   /** Path used in error messages only. */
   file?: string;
+  /**
+   * Keep foreign machine-local entries (e.g. `uv run` or an absolute script
+   * path outside `.mcp-servers/`) even if a stale manifest lists their name.
+   * Used by the Kimi writer so a PC-only entry is never silently deleted on
+   * sync; it is still left verbatim rather than rewritten or disabled.
+   */
+  protectForeignLocalEntries?: boolean;
 }
 
 type JsonObject = Record<string, unknown>;
@@ -95,11 +113,10 @@ function stripBom(text: string): string {
  * the caller must decide whether to back it up and overwrite, or skip and report.
  * Silently discarding a user's config is never the right default.
  */
-function mergeUnderKey(
+function parseExistingRoot(
   key: string,
-  ours: Record<string, unknown>,
   opts: McpMergeOptions
-): string {
+): { root: JsonObject; existingServers: Record<string, unknown> } {
   let root: JsonObject = {};
 
   if (opts.existing && opts.existing.trim().length > 0) {
@@ -132,11 +149,96 @@ function mergeUnderKey(
       new Error(`"${key}" is present but is not an object`)
     );
   }
-  const existingServers = existingUnderKey ? { ...(existingUnderKey as JsonObject) } : {};
+  return {
+    root,
+    existingServers: existingUnderKey ? { ...(existingUnderKey as JsonObject) } : {},
+  };
+}
+
+function isMachineAbsolutePath(value: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(value) || (value.startsWith('/') && !value.startsWith('//'));
+}
+
+/**
+ * Whether an on-disk MCP entry is a machine-local launch (e.g. `uv run` or a
+ * script under `C:/...`) that cannot be a dev-suite bundle in `.mcp-servers/`.
+ * Relative legacy paths such as `ds.js` are NOT classified here, so genuine
+ * dev-suite entries recorded by old manifests are still cleaned up.
+ */
+export function isForeignLocalOnlyEntry(entry: unknown): boolean {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
+  const obj = entry as Record<string, unknown>;
+  if (typeof obj.url === 'string') return false;
+  const command = typeof obj.command === 'string' ? obj.command.toLowerCase() : '';
+  const bin = command.split(/[\\/]/).pop() ?? '';
+  const args = Array.isArray(obj.args)
+    ? obj.args.filter((a): a is string => typeof a === 'string')
+    : [];
+  if (bin === 'uv' || bin === 'uv.exe') return true;
+  if (
+    (bin === 'python' || bin === 'python3' || bin === 'python.exe' || /^python3\.\d+$/.test(bin)) &&
+    args.some(a => a.endsWith('.py'))
+  ) {
+    return true;
+  }
+  return args.some(
+    a => isMachineAbsolutePath(a) && !a.split('\\').join('/').includes('.mcp-servers/')
+  );
+}
+
+/**
+ * Non-mutating portability check for a committed `.kimi-code/mcp.json`.
+ * Reports entries that will fail on a Linux container because they invoke
+ * `uv run` or a machine-specific absolute path; never rewrites user entries.
+ */
+export function findNonPortableKimiEntries(
+  configText: string
+): Array<{ name: string; reasons: string[] }> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stripBom(configText));
+  } catch {
+    return [];
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
+  const map = (parsed as JsonObject).mcpServers;
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return [];
+  const findings: Array<{ name: string; reasons: string[] }> = [];
+  for (const [name, entry] of Object.entries(map as Record<string, unknown>)) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const obj = entry as Record<string, unknown>;
+    const reasons: string[] = [];
+    const command = typeof obj.command === 'string' ? obj.command.toLowerCase() : '';
+    const args = Array.isArray(obj.args)
+      ? obj.args.filter((a): a is string => typeof a === 'string')
+      : [];
+    if (command === 'uv' || command.endsWith('/uv') || command.endsWith('\\uv')) {
+      reasons.push('launches via uv (uv run downloads Python at runtime and fails in offline/restricted instances)');
+    }
+    for (const arg of args) {
+      if (isMachineAbsolutePath(arg) && !arg.split('\\').join('/').includes('.mcp-servers/')) {
+        reasons.push(`machine-specific absolute path argument: ${arg}`);
+      }
+    }
+    if (isForeignLocalOnlyEntry(entry) || reasons.length > 0) {
+      findings.push({ name, reasons: reasons.length ? reasons : ['machine-local command'] });
+    }
+  }
+  return findings;
+}
+
+function mergeUnderKey(
+  key: string,
+  ours: Record<string, unknown>,
+  opts: McpMergeOptions
+): string {
+  const { root, existingServers } = parseExistingRoot(key, opts);
 
   // Drop entries we used to manage but no longer install; leave foreign ones.
   for (const stale of opts.previouslyManaged ?? []) {
-    if (!(stale in ours)) delete existingServers[stale];
+    if (stale in ours) continue;
+    if (opts.protectForeignLocalEntries && isForeignLocalOnlyEntry(existingServers[stale])) continue;
+    delete existingServers[stale];
   }
 
   root[key] = { ...existingServers, ...ours };
@@ -162,8 +264,9 @@ export function portableArgs(entry: McpServerEntry, projectRootToken?: string): 
     // The manifest and this comparison are POSIX; the resolved path is not, on
     // Windows. Normalise before matching or the entry is never recognised and
     // every Windows install keeps emitting an absolute path.
-    const normalised = arg.split('\\').join('/');
-    return normalised === rel || normalised.endsWith(`/${rel}`) ? rendered : arg;
+    const normalised = arg.split('\\').join('/').toLowerCase();
+    const target = rel.toLowerCase();
+    return normalised === target || normalised.endsWith(`/${target}`) ? rendered : arg;
   });
 }
 
@@ -190,6 +293,44 @@ export function portableEnv(
   return out;
 }
 
+/** Whether this entry is started through the secret-env launcher. */
+export function usesSecretLauncher(entry: McpServerEntry): boolean {
+  return Boolean(entry.secretLauncher) && (entry.secretEnvNames?.length ?? 0) > 0;
+}
+
+/**
+ * The `args` + `env` an entry is written with.
+ *
+ * With the launcher: `[launcher, storeId, NAMES, ...serverArgs]` and an `env`
+ * without any secret key. Without it: the portable args, and `env` with each
+ * secret rendered by `renderRef` (or left literal when there is none).
+ */
+export function launchSpec(
+  entry: McpServerEntry,
+  projectRootToken?: string,
+  renderRef?: (name: string) => string
+): { args: string[]; env: Record<string, string>; launcher: boolean } {
+  const launcher = entry.secretLauncher;
+  if (launcher && usesSecretLauncher(entry)) {
+    const secrets = entry.secretEnvNames as string[];
+    const launcherPath = launcher.relPath
+      ? projectRootToken
+        ? `${projectRootToken}/${launcher.relPath}`
+        : launcher.relPath
+      : launcher.absPath;
+    const env: Record<string, string> = {};
+    for (const [name, value] of Object.entries(entry.env)) {
+      if (!secrets.includes(name)) env[name] = value;
+    }
+    return {
+      args: [launcherPath, launcher.storeId, secrets.join(','), ...portableArgs(entry, projectRootToken)],
+      env,
+      launcher: true,
+    };
+  }
+  return { args: portableArgs(entry, projectRootToken), env: portableEnv(entry, renderRef), launcher: false };
+}
+
 /** Claude Code — `.mcp.json`. Entry shape is passed through unchanged. */
 export function writeClaudeCodeMcpConfig(
   servers: Record<string, McpServerEntry>,
@@ -202,13 +343,13 @@ export function writeClaudeCodeMcpConfig(
     // default for the expansion to resolve at all. It falls back to the
     // directory `claude` was launched from, which is the project root in the
     // normal case.
-    const env = portableEnv(entry, varName => '${' + varName + '}');
+    const { args, env } = launchSpec(entry, '${CLAUDE_PROJECT_DIR:-.}', varName => '${' + varName + '}');
     // `env` is emitted even when empty: that is what this writer has always
     // produced, and an install that only gained a portable path should not also
     // rewrite every entry's shape.
     converted[name] = {
       command: entry.command,
-      args: portableArgs(entry, '${CLAUDE_PROJECT_DIR:-.}'),
+      args,
       env,
     };
   }
@@ -230,11 +371,13 @@ export function writeVsCodeMcpConfig(
   for (const [name, entry] of Object.entries(servers)) {
     // `${workspaceFolder}` is confirmed here; `${env:VAR}` is not (Part 5 item
     // 1), so a secret stays a literal and this one file keeps being gitignored.
+    // With the launcher the secret is not in the file at all.
+    const { args, env } = launchSpec(entry, '${workspaceFolder}');
     converted[name] = {
       type: 'stdio',
       command: entry.command,
-      args: portableArgs(entry, '${workspaceFolder}'),
-      ...(Object.keys(entry.env).length > 0 ? { env: entry.env } : {}),
+      args,
+      ...(Object.keys(env).length > 0 ? { env } : {}),
     };
   }
   return mergeUnderKey('servers', converted, opts);
@@ -262,14 +405,15 @@ export function writeCopilotCliMcpConfig(
 ): string {
   const converted: Record<string, unknown> = {};
   for (const [name, entry] of Object.entries(servers)) {
+    const spec = launchSpec(entry);
     converted[name] = {
       type: 'local',
       command: entry.command,
       // No interpolation token is documented for this surface, so the path is
       // left project-relative rather than absolute: unverified, but resolvable
       // from a clone, which an absolute foreign path never is.
-      args: portableArgs(entry),
-      ...(Object.keys(entry.env).length > 0 ? { env: entry.env } : {}),
+      args: spec.args,
+      ...(Object.keys(spec.env).length > 0 ? { env: spec.env } : {}),
       tools: ['*'],
     };
   }
@@ -290,11 +434,11 @@ export function writeCursorMcpConfig(
   for (const [name, entry] of Object.entries(servers)) {
     // Cursor documents both tokens, so this surface is fully committable: the
     // path resolves per-checkout and the credential never leaves the machine.
-    const env = portableEnv(entry, varName => '${env:' + varName + '}');
+    const { args, env } = launchSpec(entry, '${workspaceFolder}', varName => '${env:' + varName + '}');
     converted[name] = {
       type: 'stdio',
       command: entry.command,
-      args: portableArgs(entry, '${workspaceFolder}'),
+      args,
       ...(Object.keys(env).length > 0 ? { env } : {}),
     };
   }
@@ -313,18 +457,40 @@ export function writeCursorMcpConfig(
  * and `~/.kimi-code/mcp.json` (user), with the project entry winning. Empty
  * `env` is dropped rather than written as `{}`, matching the other writers.
  */
+const KIMI_PRESERVED_FIELDS = [
+  'enabled',
+  'startupTimeoutMs',
+  'toolTimeoutMs',
+  'enabledTools',
+  'disabledTools',
+  'cwd',
+] as const;
+
 export function writeKimiMcpConfig(
   servers: Record<string, McpServerEntry>,
   opts: McpMergeOptions = {}
 ): string {
+  const { existingServers } = parseExistingRoot('mcpServers', opts);
   const converted: Record<string, unknown> = {};
   for (const [name, entry] of Object.entries(servers)) {
+    // As for the Copilot CLI surface: no documented token, so relative.
+    const { args, env } = launchSpec(entry);
+    const prior =
+      existingServers[name] && typeof existingServers[name] === 'object' && !Array.isArray(existingServers[name])
+        ? (existingServers[name] as JsonObject)
+        : {};
+    const preserved: JsonObject = {};
+    for (const field of KIMI_PRESERVED_FIELDS) {
+      if (prior[field] !== undefined) preserved[field] = prior[field];
+    }
+    if (entry.toolTimeoutMs !== undefined) preserved.toolTimeoutMs = entry.toolTimeoutMs;
+    if (entry.startupTimeoutMs !== undefined) preserved.startupTimeoutMs = entry.startupTimeoutMs;
     converted[name] = {
       command: entry.command,
-      // As for the Copilot CLI surface: no documented token, so relative.
-      args: portableArgs(entry),
-      ...(Object.keys(entry.env).length > 0 ? { env: entry.env } : {}),
+      args,
+      ...(Object.keys(env).length > 0 ? { env } : {}),
+      ...preserved,
     };
   }
-  return mergeUnderKey('mcpServers', converted, opts);
+  return mergeUnderKey('mcpServers', converted, { ...opts, protectForeignLocalEntries: true });
 }

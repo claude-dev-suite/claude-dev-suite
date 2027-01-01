@@ -15,8 +15,8 @@
  * required to run dev-suite's MCP servers.
  *
  * Usage
- *   node .claude/hooks/on-file-change.mjs [filters] -- <command> [args...]
- *   node .claude/hooks/on-file-change.mjs [filters] --block "<reason>"
+ *   node "$CLAUDE_PROJECT_DIR"/.claude/hooks/on-file-change.mjs [filters] -- <command> [args...]
+ *   node "$CLAUDE_PROJECT_DIR"/.claude/hooks/on-file-change.mjs [filters] --block "<reason>"
  *
  * Filters
  *   --ext .ts,.tsx        file extensions, comma separated (an AND gate)

@@ -22,7 +22,7 @@ dev-suite/
 ├── presets/                                # Stack preset data — not wired to any consumer yet
 ├── rules/                                  # Project rule templates offered by the wizard
 ├── templates/                              # Project scaffolding templates + hook scripts
-├── commands/                               # Slash commands (installed into .claude/commands)
+├── commands/                               # Slash commands (installed as .claude/skills/<name>/SKILL.md)
 ├── scripts/                                # CI gates + setup: validate-catalog, audit-mcp-descriptions,
 │                                           #   check-docs-sync, check-type-sync, gen-* doc generators;
 │                                           #   community automation: collect-traffic,
@@ -39,7 +39,7 @@ dev-suite/
 2. **Hardcode component lists** — Derive agents from a filesystem scan, MCP servers from the `mcp-servers/package.json` workspaces, env vars from each `metadata.json`. Framework detection lives in `detection.service.ts`; `registry/features.json` is the upgrade feature registry only, and there is no `frameworks.json`.
 3. **Hardcode counts in docs** — Never write exact counts of agents, skills, MCP servers, or technologies in CLAUDE.md or README.md; derive dynamically when needed (e.g., `find agents -name '*.md' | wc -l`)
 4. **Skip backup creation** — Dashboard MUST create `.dev-suite-backup/` before overwriting any user files
-5. **Write machine-specific absolute paths, or secret literals, into generated MCP config** — These files are committed so a teammate gets a working install from a clone, which inverts the old rule that every path be absolute via `path.resolve()`. Each writer renders the bundle path with its surface's *confirmed* project-root token (`${CLAUDE_PROJECT_DIR:-.}`, `${workspaceFolder}`) and a `secret: true` env var as a reference (`${VAR}`, `${env:VAR}`, `$VAR`, Codex `env_vars`), falling back to a project-relative path where no token is documented. Never implement against a mechanism listed in Part 5 of `docs/ASSISTANT-FORMAT-REFERENCE.md`
+5. **Write machine-specific absolute paths, or secret literals, into generated MCP config** — These files are committed so a teammate gets a working install from a clone, which inverts the old rule that every path be absolute via `path.resolve()`. Each writer renders the bundle path with its surface's *confirmed* project-root token (`${CLAUDE_PROJECT_DIR:-.}`, `${workspaceFolder}`) and starts a server with a `secret: true` env var through the secret-env launcher (`.mcp-servers/secret-env-launch.mjs <storeId> <NAMES> <entry>`, see `installation/secret-env-launcher.ts`), omitting the secret from `env` — never a literal, and no `${VAR}` reference either, since an assistant expands that from one machine-wide environment. The reference rendering (`${VAR}`, `${env:VAR}`, `$VAR`, Codex `env_vars`) is only the fallback when the catalog has no launcher. Paths fall back to project-relative where no token is documented. Never implement against a mechanism listed in Part 5 of `docs/ASSISTANT-FORMAT-REFERENCE.md`
 6. **Modify installed components in target projects manually** — Use `/reconfigure` command or dashboard
 
 ### DO:
@@ -113,7 +113,7 @@ Each `mcp-servers/{name}/metadata.json` contains: `name`, `description`, `shortD
 | Agents | `{technology}-expert.md` | `react-expert.md` |
 | Skills | `SKILL.md` in a `{category}/{tech}` folder | `frontend-frameworks/react/SKILL.md` |
 | MCP servers | lowercase with hyphens | `api-tester`, `database-query` |
-| Commands | `{command-name}.md` | `init-project.md` |
+| Commands | `{command-name}.md` (frontmatter `name` = file name) | `init-project.md` |
 | Registry | `{purpose}.json` | `features.json` |
 
 ### Generated Files in Target Projects
@@ -126,7 +126,7 @@ Per selected target (derive the authoritative list from `targets/target-layout.t
 
 | Target | Files |
 |--------|-------|
-| `claude-code` | `CLAUDE.md`, `.mcp.json`, `.claude/rules/`, `.claude/commands/`, `.claude/settings.json` |
+| `claude-code` | `CLAUDE.md`, `.mcp.json`, `.claude/rules/`, `.claude/settings.json`, commands as `.claude/skills/<name>/` |
 | `copilot` | `.vscode/mcp.json`, `.github/mcp.json`, `.github/instructions/` |
 | `cursor` | `.cursor/mcp.json`, `.cursor/rules/` |
 | `gemini` | `.gemini/settings.json`, `.gemini/agents/`, `.agents/skills/` |
@@ -135,7 +135,8 @@ Per selected target (derive the authoritative list from `targets/target-layout.t
 | `kimi-code` | `.kimi-code/mcp.json`, `.kimi-code/agents/`, `.agents/skills/` |
 
 `CLAUDE.md` and `.mcp.json` are **not** written unless `claude-code` is a target. Slash commands
-are Claude-Code-only — no other assistant reads `.claude/commands`.
+are Claude-Code-only and are installed as skills (`.claude/skills/<name>/SKILL.md`, the form Claude
+Code documents for new work); side-effect ones carry `disable-model-invocation: true` in `commands/`.
 
 `AGENTS.md` holds the generated routing section (cross-assistant standard); `CLAUDE.md` is a
 pointer that imports it via `@AGENTS.md`, since Claude Code does not read AGENTS.md natively.
@@ -172,7 +173,7 @@ Path: `configurator/dashboard/server/src/services/`
 | `targets/target-layout.ts` | Per-assistant layout descriptors (directories, instructions/MCP/settings files) + capability flags; the single source of truth for target paths. **Formats these descriptors encode are specified in `docs/ASSISTANT-FORMAT-REFERENCE.md` — read it before touching any target adapter, and never research assistant formats independently** |
 | `targets/target-paths.ts` | Resolve a layout descriptor into one project's concrete paths (relative POSIX for the manifest, absolute for filesystem calls) |
 | `targets/target-adapter.ts` | The seam between deciding what to install (tool-neutral `InstallPlan`) and writing it for one assistant; capability-degradation reporting |
-| `targets/adapters/claude-code.adapter.ts` | Writes Claude-Code-specific config: `skillListingBudgetFraction`, `.mcp.json`, `.claude/rules`, validator hook (the `.claude/` agent+skill substrate is shared, see below) |
+| `targets/adapters/claude-code.adapter.ts` | Writes Claude-Code-specific config: merges `skillListingBudgetFraction`, `$schema` and secret-file `permissions.deny` into `.claude/settings.json` (an unparseable file is backed up and skipped, never replaced), `.mcp.json`, `.claude/rules`, validator hook (the `.claude/` agent+skill substrate is shared, see below) |
 | `targets/adapters/copilot.adapter.ts` | Writes Copilot config: `.vscode/mcp.json` (VS Code) + `.github/mcp.json` (CLI) + `.github/instructions/*`; merges into existing MCP files |
 | `targets/adapters/cursor.adapter.ts` | Writes Cursor config: `.cursor/mcp.json` + `.cursor/rules/*.mdc`; merges into existing MCP files |
 | `targets/adapters/gemini.adapter.ts` | Writes Gemini config: `.gemini/settings.json` (mcpServers + `context.fileName`) and native subagents `.gemini/agents/*.md`; reads skills from `.agents/skills` mirror |
@@ -183,12 +184,15 @@ Path: `configurator/dashboard/server/src/services/`
 | `installation/path-scoped-rules.ts` | Compute glob-scoped rule specs from installed agents and write them per target via the 2.2 writers |
 | `installation/mcp-config-file.ts` | Read/write+track an assistant'"'"'s MCP config file on disk (merge side; rendering is the pure writer) |
 | `installation/manifest-tracking.ts` | Record written files (with hash and target) in the extended manifest; shared by the service and every adapter |
-| `installation/commands.ts` | Copy the project-facing slash commands into `.claude/commands` (Claude Code only) and track them; maintainer-only commands are excluded |
+| `installation/commands.ts` | Install the project-facing slash commands as skills under `.claude/skills/<name>/` (Claude Code only), owned and tracked like other skills; migrates away the unchanged `.claude/commands/*.md` copies an older install wrote; maintainer-only and retired alias commands are excluded |
 | `installation/uninstall.ts` | Safe removal: un-merges the files dev-suite shares with the user (`AGENTS.md`, `.codex/config.toml`, every MCP config) instead of deleting them, bounds-checks every manifest path, and walks owned trees file by file so `custom/` and foreign skills survive |
 | `installation/drift.service.ts` | Classify every tracked file against its manifest baseline (`drift-in-section`, `acknowledged`, `deleted`, …). Nothing locks a project while concurrent agents edit it, so a managed file can change under an install; for marker-delimited files only the span between the markers is compared, since the user's prose around it changes legitimately |
-| `installation/secret-store.ts` | Per-project credential store in `~/.dev-suite/env/<id>.json` (0600). The only recovery path used to be reading values back out of the MCP configs, which a worktree does not have — so a reinstall there wiped them |
+| `installation/secret-store.ts` | Per-project credential store in `~/.dev-suite/env/<id>.json`: DPAPI-encrypted values on Windows (`"enc": "dpapi"`), 0600 plaintext elsewhere; a legacy plaintext record is read and re-written encrypted on the next write. The only recovery path used to be reading values back out of the MCP configs, which a worktree does not have — so a reinstall there wiped them |
+| `installation/dpapi.ts` | DPAPI (CurrentUser) protect/unprotect via `powershell.exe`, values on stdin only. `templates/mcp-secret-env/launch.mjs` carries its own copy of the decrypt half; `secret-env-launcher.test.ts` round-trips the two |
+| `installation/secret-env-launcher.ts` | Install `templates/mcp-secret-env/launch.mjs` as `.mcp-servers/secret-env-launch.mjs` (a file, not a directory, so it is never listed as a server) and attach it to every entry with secrets. The launcher decrypts the project's store at start-up and spawns the real server; the store value wins over an inherited one |
+| `installation/backup-redaction.ts` | After a successful reinstall or migration, replace secret literals in dev-suite's own `.dev-suite-backup*` directories — the backup is the last plaintext copy of a pre-launcher config |
 | `installation/worktree.ts` | Detect a linked git worktree. It contains only *tracked* files, so a gitignored MCP config is simply absent and agents run against a project with no dev-suite unless something says so |
-| `installation/materialize-local.ts` | Rebuild this checkout's MCP configs from the committed manifest plus the local secret store — the fix for the worktree case, with no secret committed |
+| `installation/materialize-local.ts` | Rebuild this checkout's MCP configs from the committed manifest plus the local secret store — the fix for the worktree case, with no secret committed. Also the migration path: literals found in the old configs are imported into the store and replaced by the launcher (`dev-suite migrate-secrets`, `cli/migrate-secrets.ts`) |
 | `installation/project-lock.ts` | Serialise every operation that rewrites a project's installation (install, reinstall, add/remove). Re-entrant, because reinstall and the Manage tab delegate to `install()` — the manifest is written last, so two overlapping runs produced a record describing neither |
 | `installation/write-guard.ts` | Snapshot the surfaces an install may overwrite, and restore them if it throws — the manifest is written last, so without this a failed install left untracked files behind |
 | `installation/managed-file.ts` | Write a file only when dev-suite owns it: reads the previous manifest so a hand-written `.gemini/agents/*.md`, `.claude/agents/*.md` or rule file is preserved and reported, never clobbered |
@@ -196,6 +200,8 @@ Path: `configurator/dashboard/server/src/services/`
 | `installation/managed-surfaces.ts` | The per-target set of paths a write touches; shared by install's backup and reinstall's, and layout-derived so neither service depends on the other |
 | `installation/install-recovery.ts` | Recover env vars and the skill-loading mode from **every** selected assistant's MCP config (JSON and Codex TOML) — reading Claude's `.mcp.json` alone wiped credentials in a Cursor- or Gemini-only project |
 | `installation/gitignore.ts` | Add/remove a marked `.gitignore` block for the MCP configs that carry wizard env values and for the local backup directories |
+| `installation/legacy-adopt.ts` | Pre-manifest installs (`.dev-suite.json`, no manifest): adopt fingerprinted agents and commands (backed up first) so the install can replace them, and read the recorded selection for `dev-suite adopt-legacy` (`cli/adopt-legacy.ts`) |
+| `installation/legacy-skills.ts` | Recognise untracked skill copies an older install wrote (frontmatter name *and* description match a catalog skill — or, in a project with a dev-suite record, a frontmatter-less SKILL.md at a catalog skill path), so cleanup can back up and replace them — flat or in the legacy nested `<category>/<name>` layout Claude Code never discovers — while hand-written skills are kept |
 | `installation/skill-frontmatter.ts` | Rewrite an installed SKILL.md's `name:` to its flattened directory, which the Agent Skills spec requires |
 | `installation/file-operations.ts` | Low-level copy/hash/flatten helpers: skill flattening, bundle expansion, `toInstalledAgentContent` frontmatter transform |
 | `installation/category-paths.ts` | Map an agent category to the glob patterns its path-scoped rule file should carry |

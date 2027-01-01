@@ -24,9 +24,13 @@ declare const __DEV_SUITE_CLI_BUNDLE__: boolean | undefined;
 const USAGE = `Usage: dev-suite <command> [options]
 
 Commands:
-  init [path]   Detect the project's stack and install the matching setup
+  init [path]                     Detect the project's stack and install the matching setup
+  adopt-legacy <projectPath>      Re-install a pre-manifest project's recorded selection
+                                  (from .dev-suite.json) for Claude Code, adopting its files
+  migrate-secrets <projectPath>   Move MCP secrets out of the project's configs into the
+                                  encrypted per-project store, behind the secret-env launcher
 
-Run 'dev-suite init --help' for the options.
+Run 'dev-suite <command> --help' for the options.
 `;
 
 /** Prepare the environment the services read. Exported for tests. */
@@ -50,6 +54,14 @@ export async function main(argv: string[]): Promise<number> {
     case 'init': {
       const { runInit } = await import('./init.js');
       return runInit(rest);
+    }
+    case 'adopt-legacy': {
+      const { runAdoptLegacy } = await import('./adopt-legacy.js');
+      return runAdoptLegacy(rest);
+    }
+    case 'migrate-secrets': {
+      const { runMigrateSecrets } = await import('./migrate-secrets.js');
+      return runMigrateSecrets(rest);
     }
     case '--version':
     case '-v': {

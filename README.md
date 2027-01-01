@@ -40,6 +40,14 @@ The wizard detects your stack, you pick the components and the target assistants
 **committable**: no machine-specific absolute paths, no secret literals, a backup before every overwrite. Your teammate
 clones the repo and has the same setup.
 
+Secrets (MCP variables marked `secret: true`, such as `DATABASE_URL`) stay on your machine, per project, in
+`~/.dev-suite/env/` — DPAPI-encrypted on Windows, an owner-only (0600) file on Linux and macOS. The MCP config names a
+small launcher (`.mcp-servers/secret-env-launch.mjs`) that injects them when the server starts, so two projects can use
+the same variable name with different values. A project installed before this keeps working; run
+`dev-suite migrate-secrets <path>` (or any reinstall) to move its literals into the store. A project from the 1.1.x
+releases (a `.dev-suite.json` but no `.dev-suite-manifest.json`) is brought up to date with
+`dev-suite adopt-legacy <path> --yes`.
+
 > **New here and want to contribute?** Start with [`good first issue`](https://github.com/claude-dev-suite/claude-dev-suite/issues?q=is%3Aopen+label%3A%22good+first+issue%22)
 > — adding a skill or a quick-ref guide takes about 20 minutes and needs no knowledge of the dashboard internals.
 > See [CONTRIBUTING.md](CONTRIBUTING.md#your-first-contribution).
@@ -290,6 +298,8 @@ Specialized MCP servers extend Claude Code with powerful tools:
 | **documentation** | Fetch docs via the Git-based KB; `list_docs` enumerates what is indexed |
 | **database-query** | PostgreSQL, MySQL/MariaDB and SQLite: read-only queries, introspection, diagnostics, schema diff and migrations |
 | **docker-manager** | Containers, images, Compose projects, networks, volumes; exact dry-run cleanup |
+| **git-forgejo** | Git status, push, fetch and tracking-ref sync via a trusted host broker or direct Forgejo HTTPS (ephemeral askpass) |
+| **deploy-manager** | Deploy plan, run, rollback and status via a trusted host deploy broker (idempotent jobs, bounded long-poll) |
 | **api-tester** | HTTP with auth and assertions, scenarios, contract validation, spec mocks, GraphQL/WebSocket/SSE |
 | **api-explorer** | OpenAPI, GraphQL, AsyncAPI and gRPC exploration, lint and breaking-change diff |
 | **log-analyzer** | Streaming multi-format parsing, live sources, queries, error fingerprints, traces |
@@ -686,7 +696,7 @@ Then one set per selected assistant:
 
 | Assistant | Files written |
 |-----------|---------------|
-| **Claude Code** | `CLAUDE.md` (imports `AGENTS.md`), `.mcp.json`, `.claude/rules/*.md`, `.claude/commands/*.md`, `.claude/settings.json` |
+| **Claude Code** | `CLAUDE.md` (imports `AGENTS.md`), `.mcp.json`, `.claude/rules/*.md`, `.claude/settings.json`, slash commands as `.claude/skills/<name>/SKILL.md` |
 | **GitHub Copilot** | `.vscode/mcp.json` (VS Code) + `.github/mcp.json` (CLI), `.github/instructions/*.instructions.md` |
 | **Cursor** | `.cursor/mcp.json`, `.cursor/rules/*.mdc` |
 | **Gemini CLI** | `.gemini/settings.json`, `.gemini/agents/*.md`, `.agents/skills/` mirror |
@@ -695,8 +705,9 @@ Then one set per selected assistant:
 | **Kimi Code** | `.kimi-code/mcp.json`, `.kimi-code/agents/*.md`, `.agents/skills/` mirror |
 
 `CLAUDE.md` and `.mcp.json` appear only when Claude Code is one of the targets — they are not
-written for a Copilot-only or Cursor-only install. Slash commands are Claude-Code-only: no other
-assistant reads `.claude/commands`.
+written for a Copilot-only or Cursor-only install. Slash commands are installed only for Claude
+Code, as skills (Claude Code has merged custom commands into skills); those with side effects
+carry `disable-model-invocation: true` so only you can start them.
 
 ### `.dev-suite.json` Example
 
@@ -821,7 +832,45 @@ Compose commands take `projectDir`, `files`, `projectName`, `profiles` and `envF
 
 `cleanup_unused` and the network/volume `prune` actions are **dry runs by default** and preview exactly what the real prune would delete; deleting volumes needs `includeVolumes: true`.
 
-**Environment variables**: `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CLI`, `DOCKER_MCP_ALLOWED_ROOTS`, `DOCKER_MCP_TIMEOUT_MS`, `DOCKER_MCP_LONG_TIMEOUT_MS`, `DOCKER_MCP_MAX_OUTPUT_BYTES` (descriptions and defaults in `mcp-servers/docker-manager/metadata.json`; the wizard prompts for them).
+Optional guardrails (off by default, for restricted Docker proxy environments): `DOCKER_MCP_ALLOWED_ACTIONS` is a comma-separated allowlist of `tool` or `tool.action` entries; `DOCKER_MCP_SAFE_MODE` (`1`/`true`) blocks `docker_run`, non-dry-run `cleanup_unused`, `docker_compose` `down` with `volumes: true` and `docker_container` `remove` with `removeVolumes: true`, failing before any CLI call with `code: "POLICY_DENIED"`.
+
+**Environment variables**: `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CLI`, `DOCKER_MCP_ALLOWED_ROOTS`, `DOCKER_MCP_TIMEOUT_MS`, `DOCKER_MCP_LONG_TIMEOUT_MS`, `DOCKER_MCP_MAX_OUTPUT_BYTES`, `DOCKER_MCP_ALLOWED_ACTIONS`, `DOCKER_MCP_SAFE_MODE` (descriptions and defaults in `mcp-servers/docker-manager/metadata.json`; the wizard prompts for them).
+
+---
+
+### Git Forgejo Server
+
+Git read status and push/fetch/sync for Forgejo/Gitea. In production (`kimi-bridge`) it acts as a lightweight MCP stdio client to a trusted host-side broker (`GIT_FORGEJO_BROKER_URL`) that holds Docker network reachability to Forgejo and the per-repository scoped token outside the sandbox; outside a broker it supports direct HTTPS push with ephemeral `GIT_ASKPASS`. It never exposes a shell, never uses `uv`/Python, and never writes tokens to `.git/config` or remote URLs.
+
+**Tools**:
+- `git_status` — Current branch, HEAD sha and subject, uncommitted file paths (no diff contents), and ahead/behind against `refs/remotes/<remote>/<branch>`
+- `git_push` — Push a branch via broker (`mode: "broker"` or auto with `GIT_FORGEJO_BROKER_URL`) or direct HTTPS; refuses force unless both `GIT_MCP_ALLOW_FORCE=1` and `force: true`; checks dirty worktree (`allow_dirty` default `true` warns); in local mode verifies `ls-remote` and updates `refs/remotes/<remote>/<branch>` without resetting local branches
+- `git_fetch` — Fetch and update remote-tracking refs (`refs/remotes/...`) without touching local branches or the working tree
+- `git_sync_refs` — Align remote-tracking refs with Forgejo's branch SHA (`/v1/git/sync` on broker); never runs `reset`/`checkout`
+
+Local repositories must stay inside `GIT_MCP_ALLOWED_ROOTS` (path-delimiter separated, default `process.cwd()`); every `git` call passes `-c safe.directory=<repo>` and `-c credential.helper=`. In local mode `FORGEJO_URL` (no embedded credentials) normalizes `ssh://git@forgejo:22/<owner>/<repo>.git` or scp-like remotes to `<FORGEJO_URL>/<owner>/<repo>.git` only for that command. `FORGEJO_TOKEN_FILE` and `GIT_FORGEJO_BROKER_TOKEN_FILE` are marked `secret: true` in metadata (name rule of `validate-env-secrets.mjs`); inside containers pass broker settings through the container environment rather than wizard `env` to avoid the desktop secret-env launcher. Kimi `.kimi-code/mcp.json` uses relative args `.mcp-servers/git-forgejo/dist/index.js` and `toolTimeoutMs: 120000`.
+
+**Environment variables**: `GIT_FORGEJO_BROKER_URL`, `GIT_FORGEJO_BROKER_TOKEN`, `GIT_FORGEJO_BROKER_TOKEN_FILE`, `GIT_FORGEJO_PROJECT`, `GIT_FORGEJO_BROKER_TIMEOUT_MS`, `FORGEJO_URL`, `FORGEJO_TOKEN`, `FORGEJO_TOKEN_FILE`, `GIT_MCP_ALLOWED_ROOTS`, `GIT_MCP_ALLOW_FORCE`, `GIT_MCP_TIMEOUT_MS`, `GIT_MCP_MAX_OUTPUT_BYTES` (descriptions and defaults in `mcp-servers/git-forgejo/metadata.json`).
+
+See [`docs/kimi-bridge-deploy-broker.md`](docs/kimi-bridge-deploy-broker.md) for the host-side broker API, token scoping, per-project network isolation and rollout plan (not applied to any server by dev-suite).
+
+---
+
+### Deploy Manager Server
+
+Lightweight MCP stdio client for a trusted host-side deployment broker (`DEPLOY_BROKER_URL`). Executes no local shell commands and never touches a Docker socket: it submits idempotent async jobs (`Idempotency-Key` header reused on retry) and waits via bounded long-polling (`GET /v1/deploy/jobs/:id?wait_ms=...`) within `DEPLOY_MCP_WAIT_TIMEOUT_MS` (default 240s). If the budget expires while the job still runs, it returns `{ ok: false, pending: true, code: "JOB_STILL_RUNNING", job_id }` (not an MCP error) instructing the agent to poll `deploy_status({ job_id })` instead of starting a duplicate deploy.
+
+**Tools**:
+- `deploy_plan` — Resolve candidate SHA from Forgejo for `ref` (default branch `main`, or explicit SHA), commit message, diffstat vs currently deployed SHA, compose files/services and planned healthchecks (read-only)
+- `deploy_run` — Run the pinned server-side pipeline (clean commit export, backup preserving `.env`/`secrets`, compose `up -d --build --wait` on allowed services only, host-side smoke checks, automatic rollback on failure). Pass `dry_run: true` to run `deploy_plan` instead
+- `deploy_rollback` — Roll back to the previously recorded release (or explicit `to_sha`) via the broker job pipeline
+- `deploy_status` — Poll a specific `job_id` (single `wait_ms=0` request) or fetch the project's deployed SHA, container state/health and last deploy record
+
+Completed jobs return structured JSON (`{ok, project, sha, previous_sha, duration_ms, steps, health, smoke, rolled_back, ...}`), including `ok: false, rolled_back: true` when an automatic rollback succeeded. `log_tail` is capped to the last 80 lines and all outputs/errors are scrubbed of tokens and URL credentials. `401`/`403` map to `BROKER_AUTH_FAILED` without retry.
+
+For Kimi Code, the generated `.kimi-code/mcp.json` entry uses relative args `.mcp-servers/deploy-manager/dist/index.js` and `toolTimeoutMs: 300000` (from `metadata.json` `toolTimeoutMs`), above the default `DEPLOY_MCP_WAIT_TIMEOUT_MS` of 240000 ms. Keep `toolTimeoutMs >= DEPLOY_MCP_WAIT_TIMEOUT_MS + 30000` if customizing. Pass `DEPLOY_BROKER_TOKEN_FILE`/`DEPLOY_BROKER_URL` via the container environment in `kimi-bridge` (see broker spec).
+
+**Environment variables**: `DEPLOY_BROKER_URL`, `DEPLOY_BROKER_TOKEN`, `DEPLOY_BROKER_TOKEN_FILE`, `DEPLOY_PROJECT`, `DEPLOY_MCP_HTTP_TIMEOUT_MS`, `DEPLOY_MCP_WAIT_TIMEOUT_MS`, `DEPLOY_MCP_POLL_INTERVAL_MS` (descriptions and defaults in `mcp-servers/deploy-manager/metadata.json`).
 
 ---
 
@@ -1102,9 +1151,9 @@ per-agent skill and MCP breakdown. Both files are generated from agent frontmatt
 
 | Agent | Model | Focus | MCP servers |
 |-------|-------|-------|-------------|
-| **devops-expert** | sonnet | DevOps and infrastructure specialist | `docker-manager`, `documentation` |
+| **devops-expert** | sonnet | DevOps and infrastructure specialist | `deploy-manager`, `docker-manager`, `documentation`, `git-forgejo` |
 | **docker-expert** | haiku | Docker and containerization specialist | `documentation` |
-| **sysadmin-expert** | sonnet | Linux server and production infrastructure specialist | `docker-manager`, `documentation` |
+| **sysadmin-expert** | sonnet | Linux server and production infrastructure specialist | `deploy-manager`, `docker-manager`, `documentation`, `git-forgejo` |
 
 ### Mobile
 
@@ -1193,10 +1242,8 @@ Slash commands available in Claude Code after initialization:
 | `/show-config` | Display current dev-suite configuration |
 | `/reconfigure` | Add or remove agents, MCP servers and rules via the management API |
 | `/health-check` | Validate the **dev-suite checkout** and diagnose build issues |
-| `/sync-dev-suite` | **Deprecated** — alias for `/reinstall-dev-suite` |
 | `/reinstall-dev-suite` | Transactional erase-and-replace reinstall/sync (backup + rollback, orphan removal, per-file opt-out) |
 | `/ui-wizard` | Same dashboard, against the current directory |
-| `/uninstall` | Alias for `/uninstall-dev-suite` (non-interactive) |
 | `/uninstall-dev-suite` | Full removal, driven by the manifest. Takes **no backup** — run `--dry-run` first |
 
 ---

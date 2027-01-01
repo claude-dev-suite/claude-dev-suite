@@ -14,6 +14,13 @@ allowed-tools: Read, Grep, Glob, Bash
 > **USE WHEN:** Securing Terraform, CloudFormation, Ansible, Pulumi, or other IaC configurations.
 > **DO NOT USE FOR:** General IaC patterns, cloud architecture design, cost optimization.
 
+## Reference Files
+
+Detailed reference material lives in sibling files — read only when the task needs it:
+
+- [quick-ref/cloudformation.md](quick-ref/cloudformation.md) — secure CloudFormation templates; read when reviewing or writing CloudFormation.
+- [quick-ref/kubernetes-manifests.md](quick-ref/kubernetes-manifests.md) — secure defaults and Helm security values; read when reviewing Kubernetes manifests.
+
 ## IaC Security Overview
 
 ### Common Vulnerability Categories
@@ -226,144 +233,6 @@ resource "aws_flow_log" "main" {
   traffic_type    = "ALL"
   vpc_id          = aws_vpc.main.id
 }
-```
-
-## CloudFormation Security
-
-### Secure Template Patterns
-
-```yaml
-AWSTemplateFormatVersion: '2010-09-09'
-
-Parameters:
-  # Use NoEcho for sensitive params
-  DBPassword:
-    Type: String
-    NoEcho: true
-    MinLength: 16
-    AllowedPattern: '^[a-zA-Z0-9!@#$%^&*()_+-=]+$'
-
-Resources:
-  # S3 with encryption
-  SecureBucket:
-    Type: AWS::S3::Bucket
-    Properties:
-      BucketEncryption:
-        ServerSideEncryptionConfiguration:
-          - ServerSideEncryptionByDefault:
-              SSEAlgorithm: aws:kms
-              KMSMasterKeyID: !Ref KMSKey
-      PublicAccessBlockConfiguration:
-        BlockPublicAcls: true
-        BlockPublicPolicy: true
-        IgnorePublicAcls: true
-        RestrictPublicBuckets: true
-      VersioningConfiguration:
-        Status: Enabled
-      LoggingConfiguration:
-        DestinationBucketName: !Ref LogBucket
-        LogFilePrefix: s3-access-logs/
-
-  # Security Group with minimal access
-  AppSecurityGroup:
-    Type: AWS::EC2::SecurityGroup
-    Properties:
-      GroupDescription: Application security group
-      VpcId: !Ref VPC
-      SecurityGroupIngress:
-        - IpProtocol: tcp
-          FromPort: 443
-          ToPort: 443
-          SourceSecurityGroupId: !Ref ALBSecurityGroup
-      SecurityGroupEgress:
-        - IpProtocol: tcp
-          FromPort: 443
-          ToPort: 443
-          CidrIp: 0.0.0.0/0
-
-Metadata:
-  # cfn-nag suppressions (document exceptions)
-  cfn-lint:
-    config:
-      ignore_checks:
-        - W3011
-```
-
-## Kubernetes Manifests (Kustomize/Helm)
-
-### Secure Defaults
-
-```yaml
-# kustomization.yaml with security patches
-apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
-
-resources:
-  - deployment.yaml
-  - service.yaml
-
-patches:
-  - patch: |-
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata:
-        name: any
-      spec:
-        template:
-          spec:
-            securityContext:
-              runAsNonRoot: true
-              seccompProfile:
-                type: RuntimeDefault
-            containers:
-              - name: any
-                securityContext:
-                  allowPrivilegeEscalation: false
-                  capabilities:
-                    drop:
-                      - ALL
-                  readOnlyRootFilesystem: true
-    target:
-      kind: Deployment
-```
-
-### Helm Security Values
-
-```yaml
-# values.yaml
-securityContext:
-  runAsNonRoot: true
-  runAsUser: 1001
-  runAsGroup: 1001
-  fsGroup: 1001
-
-containerSecurityContext:
-  allowPrivilegeEscalation: false
-  readOnlyRootFilesystem: true
-  capabilities:
-    drop:
-      - ALL
-
-resources:
-  limits:
-    cpu: 500m
-    memory: 512Mi
-  requests:
-    cpu: 100m
-    memory: 256Mi
-
-networkPolicy:
-  enabled: true
-  ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              name: ingress-nginx
-  egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              name: database
 ```
 
 ## IaC Scanning Tools

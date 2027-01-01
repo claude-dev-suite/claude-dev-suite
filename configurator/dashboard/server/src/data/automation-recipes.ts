@@ -97,7 +97,7 @@ export const AUTOMATION_RECIPES: AutomationRecipe[] = [
       type: 'claude-hook',
       event: 'PostToolUse',
       matcher: 'Write|Edit',
-      command: 'node .claude/hooks/on-file-change.mjs -- npx prettier --write',
+      command: 'node "$CLAUDE_PROJECT_DIR"/.claude/hooks/on-file-change.mjs -- npx prettier --write',
     },
   },
   {
@@ -133,7 +133,7 @@ export const AUTOMATION_RECIPES: AutomationRecipe[] = [
       type: 'claude-hook',
       event: 'PostToolUse',
       matcher: 'Write|Edit',
-      command: 'node .claude/hooks/on-file-change.mjs --ext .js,.jsx,.ts,.tsx -- npx eslint --fix',
+      command: 'node "$CLAUDE_PROJECT_DIR"/.claude/hooks/on-file-change.mjs --ext .js,.jsx,.ts,.tsx -- npx eslint --fix',
     },
   },
   {
@@ -164,7 +164,7 @@ export const AUTOMATION_RECIPES: AutomationRecipe[] = [
       type: 'claude-hook',
       event: 'PostToolUse',
       matcher: 'Write|Edit',
-      command: 'node .claude/hooks/on-file-change.mjs --ext .ts,.tsx --no-file -- npx tsc --noEmit',
+      command: 'node "$CLAUDE_PROJECT_DIR"/.claude/hooks/on-file-change.mjs --ext .ts,.tsx --no-file -- npx tsc --noEmit',
     },
   },
   {
@@ -193,7 +193,7 @@ export const AUTOMATION_RECIPES: AutomationRecipe[] = [
       event: 'PostToolUse',
       matcher: 'Write|Edit',
       // Cross-platform: biome organizes imports, prettier as fallback
-      command: 'node .claude/hooks/on-file-change.mjs -- npx biome check --apply',
+      command: 'node "$CLAUDE_PROJECT_DIR"/.claude/hooks/on-file-change.mjs -- npx biome check --apply',
     },
   },
   {
@@ -218,7 +218,7 @@ export const AUTOMATION_RECIPES: AutomationRecipe[] = [
       event: 'PostToolUse',
       matcher: 'Write|Edit',
       // Cross-platform using npx prettier which handles whitespace normalization
-      command: 'node .claude/hooks/on-file-change.mjs --ext .md,.mdx -- npx prettier --prose-wrap preserve --write',
+      command: 'node "$CLAUDE_PROJECT_DIR"/.claude/hooks/on-file-change.mjs --ext .md,.mdx -- npx prettier --prose-wrap preserve --write',
     },
   },
 
@@ -254,7 +254,7 @@ export const AUTOMATION_RECIPES: AutomationRecipe[] = [
       type: 'claude-hook',
       event: 'PreToolUse',
       matcher: 'Write|Edit',
-      command: 'node .claude/hooks/on-file-change.mjs --contains ".env,.credentials,secrets,private,id_rsa,.pem" --block "Cannot modify sensitive files"',
+      command: 'node "$CLAUDE_PROJECT_DIR"/.claude/hooks/on-file-change.mjs --contains ".env,.credentials,secrets,private,id_rsa,.pem" --block "Cannot modify sensitive files"',
     },
   },
   {
@@ -314,7 +314,7 @@ export const AUTOMATION_RECIPES: AutomationRecipe[] = [
       type: 'claude-hook',
       event: 'PostToolUse',
       matcher: 'Write|Edit',
-      command: 'node .claude/hooks/on-file-change.mjs --endswith "package.json" --no-file -- npm audit --audit-level=moderate',
+      command: 'node "$CLAUDE_PROJECT_DIR"/.claude/hooks/on-file-change.mjs --endswith "package.json" --no-file -- npm audit --audit-level=moderate',
     },
   },
 
@@ -542,7 +542,7 @@ export const AUTOMATION_RECIPES: AutomationRecipe[] = [
       type: 'claude-hook',
       event: 'PostToolUse',
       matcher: 'Write|Edit',
-      command: 'node .claude/hooks/on-file-change.mjs --endswith "schema.prisma" -- npx prisma validate --schema {file}',
+      command: 'node "$CLAUDE_PROJECT_DIR"/.claude/hooks/on-file-change.mjs --endswith "schema.prisma" -- npx prisma validate --schema {file}',
     },
   },
 
@@ -576,7 +576,7 @@ export const AUTOMATION_RECIPES: AutomationRecipe[] = [
       type: 'claude-hook',
       event: 'PostToolUse',
       matcher: 'Write|Edit',
-      command: 'node .claude/hooks/on-file-change.mjs --ext .cs --contains "assets/" -- dotnet csharpier',
+      command: 'node "$CLAUDE_PROJECT_DIR"/.claude/hooks/on-file-change.mjs --ext .cs --contains "assets/" -- dotnet csharpier',
     },
   },
   {

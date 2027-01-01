@@ -970,7 +970,7 @@ describe('HooksService', () => {
         expect(t.tokenSavingsEstimate).toBeTruthy();
         expect(t.hooks).toHaveLength(1);
         expect(t.hooks[0].matcher).toBe('Bash');
-        expect(t.hooks[0].hooks).toContain('.claude/hooks/filter-test-output.sh');
+        expect(t.hooks[0].hooks).toContain('bash "$CLAUDE_PROJECT_DIR"/.claude/hooks/filter-test-output.sh');
       });
 
       it('filter-lint template should have correct structure', () => {
@@ -982,7 +982,7 @@ describe('HooksService', () => {
         expect(t.category).toBe('output-filter');
         expect(t.tokenSavingsEstimate).toBeTruthy();
         expect(t.hooks[0].matcher).toBe('Bash');
-        expect(t.hooks[0].hooks).toContain('.claude/hooks/filter-lint.sh');
+        expect(t.hooks[0].hooks).toContain('bash "$CLAUDE_PROJECT_DIR"/.claude/hooks/filter-lint.sh');
       });
 
       it('truncate-logs template should have correct structure', () => {
@@ -994,7 +994,7 @@ describe('HooksService', () => {
         expect(t.category).toBe('output-filter');
         expect(t.tokenSavingsEstimate).toBeTruthy();
         expect(t.hooks[0].matcher).toBe('Bash');
-        expect(t.hooks[0].hooks).toContain('.claude/hooks/truncate-logs.sh');
+        expect(t.hooks[0].hooks).toContain('bash "$CLAUDE_PROJECT_DIR"/.claude/hooks/truncate-logs.sh');
       });
 
       it('each template should document token-savings estimate', () => {
@@ -1123,7 +1123,7 @@ describe('HooksService', () => {
 
         const hookEntry = hooks['PreToolUse'][0] as { matcher: string; hooks: Array<{ type: string; command: string }> };
         expect(hookEntry.matcher).toBe('Bash');
-        expect(hookEntry.hooks.map((h: unknown) => (h as { command?: string }).command)).toContain('.claude/hooks/filter-test-output.sh');
+        expect(hookEntry.hooks.map((h: unknown) => (h as { command?: string }).command)).toContain('bash "$CLAUDE_PROJECT_DIR"/.claude/hooks/filter-test-output.sh');
       });
 
       it('should install filter-lint hook correctly', () => {
@@ -1139,7 +1139,7 @@ describe('HooksService', () => {
         const settings = hooksService.readClaudeSettings(tempDir);
         const hooks = settings?.hooks as Record<string, unknown[]>;
         const hookEntry = hooks['PreToolUse'][0] as { hooks: Array<{ type: string; command: string }> };
-        expect(hookEntry.hooks.map((h: unknown) => (h as { command?: string }).command)).toContain('.claude/hooks/filter-lint.sh');
+        expect(hookEntry.hooks.map((h: unknown) => (h as { command?: string }).command)).toContain('bash "$CLAUDE_PROJECT_DIR"/.claude/hooks/filter-lint.sh');
       });
 
       it('should install truncate-logs hook correctly', () => {
@@ -1155,7 +1155,7 @@ describe('HooksService', () => {
         const settings = hooksService.readClaudeSettings(tempDir);
         const hooks = settings?.hooks as Record<string, unknown[]>;
         const hookEntry = hooks['PreToolUse'][0] as { hooks: Array<{ type: string; command: string }> };
-        expect(hookEntry.hooks.map((h: unknown) => (h as { command?: string }).command)).toContain('.claude/hooks/truncate-logs.sh');
+        expect(hookEntry.hooks.map((h: unknown) => (h as { command?: string }).command)).toContain('bash "$CLAUDE_PROJECT_DIR"/.claude/hooks/truncate-logs.sh');
       });
 
       it('should not break existing hooks when installing', () => {
@@ -1257,8 +1257,8 @@ describe('HooksService', () => {
         expect(Array.isArray(hooks['PreToolUse'])).toBe(true);
         expect(hooks['PreToolUse']).toHaveLength(1);
         const remaining = hooks['PreToolUse'][0] as { hooks: Array<{ type: string; command: string }> };
-        expect(remaining.hooks.map((h: unknown) => (h as { command?: string }).command)).toContain('.claude/hooks/filter-lint.sh');
-        expect(remaining.hooks.map((h: unknown) => (h as { command?: string }).command)).not.toContain('.claude/hooks/filter-test-output.sh');
+        expect(remaining.hooks.map((h: unknown) => (h as { command?: string }).command)).toContain('bash "$CLAUDE_PROJECT_DIR"/.claude/hooks/filter-lint.sh');
+        expect(remaining.hooks.map((h: unknown) => (h as { command?: string }).command)).not.toContain('bash "$CLAUDE_PROJECT_DIR"/.claude/hooks/filter-test-output.sh');
       });
 
       it('should be idempotent when hook is not installed', () => {

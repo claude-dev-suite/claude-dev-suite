@@ -15,6 +15,7 @@ import {
   copilotInstructionsRule,
   cursorMdcRule,
   clineRule,
+  summarizeAgentDescription,
   RULE_FILE_MARKER,
   type PathScopedRuleSpec,
 } from '../../../src/services/targets/writers/path-scoped-rules.writer.js';
@@ -44,8 +45,27 @@ When working on files matching the paths above, prefer these agents:
 - \`@react-expert\` — React specialist
 - \`@css-expert\` — Styling specialist
 
-Use the Task tool with the corresponding subagent_type to delegate work to these specialists.
+Delegate to them with the Agent tool.
 `);
+  });
+});
+
+describe('summarizeAgentDescription', () => {
+  it('keeps only the first sentence of a long multi-line description', () => {
+    const long = 'React specialist for hooks and RSC.\n  Also covers testing, styling, performance and more.';
+    expect(summarizeAgentDescription(long)).toBe('React specialist for hooks and RSC.');
+  });
+
+  it('caps a single very long sentence', () => {
+    const out = summarizeAgentDescription(`${'word '.repeat(80)}end.`);
+    expect(out.length).toBeLessThanOrEqual(140);
+    expect(out.endsWith('…')).toBe(true);
+  });
+
+  it('names the Agent tool, not the old Task tool', () => {
+    const out = claudeCodeRule(SPEC);
+    expect(out).toContain('Agent tool');
+    expect(out).not.toContain('Task tool');
   });
 });
 

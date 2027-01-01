@@ -61,6 +61,18 @@
       "description": "Per-stream output cap for a single command; larger output is cut and marked truncated.",
       "default": "262144",
       "required": false
+    },
+    {
+      "name": "DOCKER_MCP_ALLOWED_ACTIONS",
+      "description": "Optional comma-separated allowlist of tool or tool.action entries (e.g. docker_ps,docker_container.restart). Unset allows all (default).",
+      "default": "",
+      "required": false
+    },
+    {
+      "name": "DOCKER_MCP_SAFE_MODE",
+      "description": "Opt-in guardrail profile ('1'/'true') for restricted Docker proxies: blocks docker_run, non-dry-run prune, down --volumes and removeVolumes. Default off.",
+      "default": "",
+      "required": false
     }
   ],
   "recommendedFor": [

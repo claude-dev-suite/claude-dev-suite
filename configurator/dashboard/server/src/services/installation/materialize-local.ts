@@ -57,6 +57,12 @@ import { withProjectLock } from './project-lock.js';
 import { updateGitignore } from './gitignore.js';
 import { detectWorktree } from './worktree.js';
 import { recoverEnvVars } from './install-recovery.js';
+import {
+  SECRET_LAUNCHER_REL_PATH,
+  attachSecretLauncher,
+  installSecretLauncher,
+  secretLauncherPath,
+} from './secret-env-launcher.js';
 
 const logger = getLogger('MaterializeLocal');
 
@@ -78,6 +84,11 @@ export interface MaterializeOptions {
    * config). Store values always win over these.
    */
   extraEnvVars?: Record<string, string>;
+  /**
+   * Import secret literals found in the existing configs into the secret store
+   * (default true). That import is what lets the rewrite drop them.
+   */
+  migrateSecrets?: boolean;
 }
 
 export interface MaterializeResult {
@@ -199,6 +210,28 @@ function resolveServerEnvNames(
   return null;
 }
 
+function resolveServerToolTimeoutMs(
+  serverName: string,
+  projectPath: string,
+  mainCheckout: string | undefined,
+  devSuiteDir: string | undefined
+): number | undefined {
+  const candidates = [
+    path.join(projectPath, MCP_SERVERS_DIR, serverName, 'metadata.json'),
+    ...(mainCheckout ? [path.join(mainCheckout, MCP_SERVERS_DIR, serverName, 'metadata.json')] : []),
+    ...(devSuiteDir ? [path.join(devSuiteDir, 'mcp-servers', serverName, 'metadata.json')] : []),
+  ];
+  for (const candidate of candidates) {
+    const metadata = readJson(candidate);
+    if (!metadata) continue;
+    const value = metadata.toolTimeoutMs;
+    return typeof value === 'number' && Number.isInteger(value) && value >= 1000 && value <= 3_600_000
+      ? value
+      : undefined;
+  }
+  return undefined;
+}
+
 /** Render one target's MCP config, or `null` when the target has no project MCP file. */
 function renderFor(
   target: TargetId,
@@ -296,18 +329,26 @@ function materializeLocalUnlocked(
     };
   }
 
-  const secrets = store.read(root);
-
   // Recover what the existing configs already hold before rendering over them.
   // The store is authoritative where it has a value; everything else — the
   // non-secret settings, and a credential from a project that predates the
-  // store — would otherwise be erased by our own write.
+  // store — would otherwise be erased by our own write. A secret found as a
+  // literal is imported into the (encrypted) store here, which is what lets
+  // the write below replace it with the secret-env launcher.
   let recovered: Record<string, string> = {};
   try {
-    recovered = recoverEnvVars(root, record.targets, { store, migrate: false });
+    recovered = recoverEnvVars(root, record.targets, {
+      store,
+      migrate: options.migrateSecrets !== false,
+      ...(devSuiteDir ? { devSuiteDir } : {}),
+    });
   } catch (error: unknown) {
-    logger.warn('Could not read existing env values before materializing', { error });
+    logger.warn('Could not read existing env values before materializing', {
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
+
+  const secrets = store.read(root);
 
   const envValues: Record<string, string> = {
     ...recovered,
@@ -372,13 +413,44 @@ function materializeLocalUnlocked(
       ? path.relative(root, entry).split(path.sep).join('/')
       : undefined;
 
+    const toolTimeoutMs = resolveServerToolTimeoutMs(
+      serverName, root, mainCheckout, devSuiteDir
+    );
     entries[serverName] = {
       command: 'node',
       args: [entry],
       env,
       ...(entryRelPath ? { entryRelPath } : {}),
       secretEnvNames: Object.keys(env).filter(name => name in secrets),
+      ...(toolTimeoutMs !== undefined ? { toolTimeoutMs } : {}),
     };
+  }
+
+  // ---- Secret-env launcher ---------------------------------------------
+  // Prefer this checkout's launcher (installed or refreshed from the catalog
+  // when the bundles live here), else the main checkout's. Without one the
+  // writers fall back to env references, as before.
+  let launcherAbs: string | null = null;
+  if (Object.values(entries).some(e => (e.secretEnvNames?.length ?? 0) > 0)) {
+    if (fs.existsSync(path.join(root, MCP_SERVERS_DIR))) {
+      try {
+        launcherAbs = installSecretLauncher(root, devSuiteDir);
+      } catch (error: unknown) {
+        logger.warn('Could not install the secret-env launcher', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      if (!launcherAbs && fs.existsSync(secretLauncherPath(root))) launcherAbs = secretLauncherPath(root);
+    }
+    if (!launcherAbs && mainCheckout && fs.existsSync(secretLauncherPath(mainCheckout))) {
+      launcherAbs = secretLauncherPath(mainCheckout);
+    }
+    if (launcherAbs) {
+      attachSecretLauncher(entries, launcherAbs, store.getStoreId(root), root);
+      if (path.resolve(launcherAbs).startsWith(root + path.sep)) {
+        written.push(SECRET_LAUNCHER_REL_PATH);
+      }
+    }
   }
 
   // ---- Write each target's config --------------------------------------

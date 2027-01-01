@@ -5,7 +5,7 @@ description: |
   and secure coding practices. Executes security fixes directly unless
   explicitly asked for analysis only.
 model: sonnet
-allowed-tools: Read, Grep, Glob, Bash, mcp__documentation__*, mcp__security-scanner__*
+allowed-tools: Read, Edit, Write, Grep, Glob, Bash, mcp__documentation__*, mcp__security-scanner__*
 core_skills:
   - security/owasp-top-10
 extended_skills:

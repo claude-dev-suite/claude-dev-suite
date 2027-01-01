@@ -7,8 +7,10 @@
  * (see installation/substrate.ts), because Copilot and Cursor read it too.
  *
  * What stays here, because it has no analogue elsewhere:
- *  - **`skillListingBudgetFraction`** in `.claude/settings.json` — a Claude Code
- *    setting sized for dev-suite's core-skill count.
+ *  - **`.claude/settings.json`** — `skillListingBudgetFraction` (sized for
+ *    dev-suite's core-skill count), the `$schema` reference and a minimal
+ *    `permissions.deny` for local secret files. Merged into the user's file;
+ *    an unparseable file is backed up and left alone, never replaced.
  *  - **`.mcp.json`** — Claude Code's MCP config. Shared with the user, so it is
  *    merged, never overwritten (see the note at the write site).
  *  - **`.claude/rules/*.md`** — path-scoped routing (`paths:` frontmatter) plus
@@ -45,23 +47,25 @@ const logger = getLogger('ClaudeCodeAdapter');
 /** The agent the integration-validation hook tells the session to delegate to. */
 const VALIDATOR_AGENT_ID = 'integration-validator-expert';
 
+/** JSON schema reference Claude Code documents for settings files. */
+export const CLAUDE_SETTINGS_SCHEMA = 'https://json.schemastore.org/claude-code-settings.json';
+
 /**
- * Whether a settings file exists but cannot be read as a JSON object.
+ * Deny rules for local secret files, merged into `permissions.deny`.
  *
- * `.claude/settings.json` holds the user's own hooks, permissions and env. A
- * file that does not parse (a trailing comma, a `//` comment) cannot be merged
- * into, and every writer here would otherwise fall back to `{}` and replace it
- * with only dev-suite's keys.
+ * Deliberately not `Read(./.env.*)`: that also blocks `.env.example`, the one
+ * env file Claude is supposed to read. Deny rules apply in every permission
+ * mode and take effect without folder trust, unlike allow rules.
  */
-function isUnparseableSettings(settingsPath: string): boolean {
-  if (!fs.existsSync(settingsPath)) return false;
-  try {
-    const parsed: unknown = JSON.parse(fs.readFileSync(settingsPath, 'utf-8'));
-    return typeof parsed !== 'object' || parsed === null || Array.isArray(parsed);
-  } catch {
-    return true;
-  }
-}
+export const SECRET_DENY_RULES: readonly string[] = [
+  'Read(./.env)',
+  'Read(./.env.local)',
+  'Read(./.env.*.local)',
+  'Read(./.env.production)',
+];
+
+/** Where an unparseable settings.json is copied before the install skips it. */
+const INVALID_SETTINGS_BACKUP_DIR = '.dev-suite-backup/invalid-settings';
 
 export class ClaudeCodeAdapter implements TargetAdapter {
   readonly id = 'claude-code' as const;
@@ -73,28 +77,10 @@ export class ClaudeCodeAdapter implements TargetAdapter {
     const { plan, paths, manifest, extendedManifest } = ctx;
     const { projectPath, rules, detectedStack } = plan;
 
-    // An unparseable `.claude/settings.json` is left untouched and reported,
-    // the same way an unparseable `.mcp.json` is (see writeMergedMcpConfig):
-    // both settings writers below would otherwise replace it wholesale.
-    const settingsSkipped: SkippedCapability[] = [];
-    const settingsWritable = !isUnparseableSettings(paths.settingsFile);
-    if (!settingsWritable) {
-      logger.warn('Existing settings file is unparseable — left untouched', {
-        context: { file: paths.relSettingsFile },
-      });
-      settingsSkipped.push({
-        capability: 'settings',
-        kind: 'action-required',
-        reason: `${paths.relSettingsFile} exists but could not be parsed, so it was left untouched: the skill listing budget was not raised and the integration-validator hook was not added. Fix the syntax and re-run the install`,
-      });
-    }
-
     // Raise the skill listing budget: dev-suite installs enough core skills to
     // exceed Claude Code's default, which would fire a "N descriptions dropped"
     // warning. No analogue on other assistants.
-    if (settingsWritable) {
-      this.ensureSkillBudget(paths, manifest, extendedManifest, projectPath);
-    }
+    const settingsSkip = this.ensureSettings(paths, manifest, extendedManifest, projectPath);
 
     // Rule templates the user selected (e.g. security.md) → `.claude/rules/`.
     await this.installRules(rules, paths, manifest);
@@ -121,9 +107,13 @@ export class ClaudeCodeAdapter implements TargetAdapter {
       }),
     });
 
-    const validatorHookConfigured = settingsWritable && this.configureValidatorHook(
-      projectPath, paths, manifest, extendedManifest, detectedStack, plan.devSuiteDir
-    );
+    // The hook writer reads settings.json as `{}` when it cannot parse it and
+    // would then replace the user's file — so it must not run in that case.
+    const validatorHookConfigured = settingsSkip
+      ? false
+      : this.configureValidatorHook(
+          projectPath, paths, manifest, extendedManifest, detectedStack, plan.devSuiteDir
+        );
 
     const installedAgents = plan.agentCatalog.filter(a => manifest.agents.includes(a.id));
     const ruleResult = writePathScopedRules('claude-code', installedAgents, projectPath, plan.previouslyManaged, {
@@ -132,7 +122,12 @@ export class ClaudeCodeAdapter implements TargetAdapter {
       acknowledgedHashes: plan.acknowledgedFileHashes,
     });
 
-    return { ruleFiles: [...ruleResult.written, ...ruleResult.drifted], driftedRuleFiles: ruleResult.drifted, validatorHookConfigured, skipped: [...skipped, ...settingsSkipped] };
+    return {
+      ruleFiles: [...ruleResult.written, ...ruleResult.drifted],
+      driftedRuleFiles: ruleResult.drifted,
+      validatorHookConfigured,
+      skipped: settingsSkip ? [...skipped, settingsSkip] : skipped,
+    };
   }
 
   /** Copy selected rule templates into the target's rules directory. */
@@ -219,69 +214,110 @@ export class ClaudeCodeAdapter implements TargetAdapter {
   }
 
   /**
-   * Ensure `.claude/settings.json` raises `skillListingBudgetFraction` to a
-   * value that fits dev-suite's typical core-skill count (30-60 across selected
-   * agents). Default Claude Code budget is 1% (~20 descriptions), which causes
-   * the *"N descriptions dropped"* warning on heavy installs.
+   * Merge dev-suite's keys into `.claude/settings.json`, never replacing it.
    *
-   * - File missing → create with `{ skillListingBudgetFraction: 0.05 }`
-   * - File present, key missing → merge in `0.05`, preserving everything else
-   * - File present, key already set → leave alone (respect the user's override,
-   *   even a lower one — they know their context budget better than we do)
-   * - File present but unparseable → leave alone (`write()` reports it)
+   * - `skillListingBudgetFraction`: raised to a value that fits dev-suite's
+   *   typical core-skill count (default budget is ~1%, which fires the "N
+   *   descriptions dropped" warning on heavy installs). A user-set value, even
+   *   a lower one, is kept.
+   * - `$schema`: added when absent, so editors validate the file.
+   * - `permissions.deny`: {@link SECRET_DENY_RULES} appended where missing; the
+   *   user's own rules (allow, ask and deny) are kept untouched.
+   *
+   * An existing file that is not valid JSON used to be overwritten with `{}`,
+   * deleting the user's hooks and permissions. It is now backed up under
+   * `.dev-suite-backup/` and left exactly as it is; the install reports the
+   * skip so the user can fix the syntax and re-run.
+   *
+   * @returns a skipped-capability entry when the file was unparseable, else null.
    */
-  private ensureSkillBudget(
+  private ensureSettings(
     paths: TargetPaths,
     manifest: InstallManifest,
     extendedManifest: ExtendedManifest | undefined,
     projectPath: string,
-  ): void {
+  ): SkippedCapability | null {
     const TARGET_BUDGET = 0.05;
     const settingsPath = paths.settingsFile;
     let settings: Record<string, unknown> = {};
-    let alreadySet = false;
+    const before = fs.existsSync(settingsPath) ? fs.readFileSync(settingsPath, 'utf-8') : null;
 
-    if (fs.existsSync(settingsPath)) {
+    if (before !== null) {
+      let parsed: unknown;
       try {
-        const raw = fs.readFileSync(settingsPath, 'utf-8');
-        settings = JSON.parse(raw);
-        if (Object.prototype.hasOwnProperty.call(settings, 'skillListingBudgetFraction')) {
-          alreadySet = true;
-        }
-      } catch (error: unknown) {
-        // Never fall back to `{}` and write it: that replaces the user's hooks,
-        // permissions and env with this one key.
-        logger.warn('Failed to parse existing .claude/settings.json — left untouched', {
-          error,
-          context: { settingsPath },
-        });
-        return;
+        parsed = JSON.parse(before);
+      } catch {
+        parsed = undefined;
       }
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        const backup = this.backupInvalidSettings(projectPath, settingsPath, paths.relSettingsFile);
+        logger.warn('Existing .claude/settings.json is not a JSON object — left untouched', {
+          context: { settingsPath, backup },
+        });
+        return {
+          capability: 'settings',
+          kind: 'action-required',
+          reason: `${paths.relSettingsFile} exists but is not valid JSON, so it was left untouched`
+            + (backup ? ` (a copy is in ${backup})` : '')
+            + '. dev-suite did not add its skill budget, secret-file deny rules or hooks. '
+            + 'Fix the syntax and re-run the install',
+        };
+      }
+      settings = parsed as Record<string, unknown>;
     }
 
-    if (alreadySet) {
-      logger.info('Preserving user-set skillListingBudgetFraction', {
-        context: { value: settings.skillListingBudgetFraction },
-      });
-      return;
+    if (!Object.prototype.hasOwnProperty.call(settings, 'skillListingBudgetFraction')) {
+      settings.skillListingBudgetFraction = TARGET_BUDGET;
     }
 
-    settings.skillListingBudgetFraction = TARGET_BUDGET;
+    // `$schema` first, so it reads as the file's header.
+    if (!Object.prototype.hasOwnProperty.call(settings, '$schema')) {
+      settings = { $schema: CLAUDE_SETTINGS_SCHEMA, ...settings };
+    }
+
+    // A malformed `permissions` value (not an object) is the user's to fix;
+    // replacing it would discard whatever they meant by it.
+    const rawPerms = settings.permissions;
+    if (rawPerms === undefined || (typeof rawPerms === 'object' && rawPerms !== null && !Array.isArray(rawPerms))) {
+      const perms = (rawPerms as Record<string, unknown> | undefined) ?? {};
+      const deny = Array.isArray(perms.deny) ? [...(perms.deny as unknown[])] : [];
+      for (const rule of SECRET_DENY_RULES) if (!deny.includes(rule)) deny.push(rule);
+      perms.deny = deny;
+      settings.permissions = perms;
+    }
+
+    const content = JSON.stringify(settings, null, 2);
     try {
-      fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-      fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
+      if (before === null || content !== before) {
+        fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+        fs.writeFileSync(settingsPath, content);
+        logger.info('Merged dev-suite settings into .claude/settings.json', { context: { settingsPath } });
+      }
       manifest.files.push({ path: paths.relSettingsFile, type: 'config', source: 'generated' });
       if (extendedManifest) {
         trackManifestFile(extendedManifest, projectPath, paths.relSettingsFile, 'config');
       }
-      logger.info('Set skillListingBudgetFraction in .claude/settings.json', {
-        context: { settingsPath, value: TARGET_BUDGET },
-      });
     } catch (error: unknown) {
-      logger.warn('Failed to write .claude/settings.json — skill budget not raised', {
+      logger.warn('Failed to write .claude/settings.json — settings not merged', {
         error,
         context: { settingsPath },
       });
+    }
+    return null;
+  }
+
+  /** Copy an unparseable settings file aside; returns its project-relative path. */
+  private backupInvalidSettings(projectPath: string, absPath: string, relPath: string): string | null {
+    try {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const rel = `${INVALID_SETTINGS_BACKUP_DIR}/${stamp}/${relPath}`;
+      const dest = path.join(projectPath, ...rel.split('/'));
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(absPath, dest);
+      return rel;
+    } catch (error: unknown) {
+      logger.error('Could not back up the unparseable settings.json', { error });
+      return null;
     }
   }
 }

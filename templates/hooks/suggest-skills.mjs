@@ -14,7 +14,7 @@
  * It runs the match itself and hands the result over, so the agent is choosing
  * whether to load a named skill rather than deciding whether to go looking.
  *
- * Contract (Claude Code `PreToolUse`, matcher `Task`):
+ * Contract (Claude Code `PreToolUse`, matcher `Agent|Task`):
  *   stdin  — { tool_name, tool_input, cwd }
  *   stdout — JSON only, and only ever additive:
  *              hookSpecificOutput.additionalContext — confirmed model-visible
@@ -221,7 +221,8 @@ function main() {
     emit({});
   }
 
-  if (event?.tool_name !== 'Task') emit({});
+  // The subagent tool is `Agent` in current Claude Code; `Task` is its old name.
+  if (event?.tool_name !== 'Agent' && event?.tool_name !== 'Task') emit({});
 
   const projectDir = process.env.CLAUDE_PROJECT_DIR || event.cwd || process.cwd();
   const toolInput = event.tool_input;

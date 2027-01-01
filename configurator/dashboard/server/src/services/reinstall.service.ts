@@ -41,6 +41,8 @@ import { targetPaths } from './targets/target-paths.js';
 import { managedSurfaces } from './installation/managed-surfaces.js';
 import { resolveProjectTargets } from './installation/uninstall.js';
 import { recoverEnvVars, recoverSkillLoadingMode } from './installation/install-recovery.js';
+import { redactSecretsInBackups } from './installation/backup-redaction.js';
+import { secretEnvStore } from './installation/secret-store.js';
 import { isOwnedSkillDirOrTracked, trackedSkillPathsFrom } from './installation/skill-ownership.js';
 import { isValidRuleId } from './rules.service.js';
 import { InstallationService } from './installation.service.js';
@@ -335,6 +337,17 @@ export class ReinstallService {
       newManifest.reinstallHistory = [...priorReinstallHistory, historyEntry];
       saveManifest(projectPath, newManifest);
       clearDriftCache();
+
+      // The run succeeded, so rollback no longer needs the verbatim backup —
+      // and for a pre-launcher project it holds the only remaining plaintext
+      // copy of each secret. The values are in the encrypted store now.
+      try {
+        redactSecretsInBackups(projectPath, Object.values(secretEnvStore.read(projectPath)));
+      } catch (error: unknown) {
+        logger.warn('Could not redact secrets from the reinstall backup', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
 
       logger.info('Reinstall complete', {
         context: {

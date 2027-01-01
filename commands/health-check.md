@@ -88,5 +88,5 @@ Summary
 - After cloning dev-suite for the first time
 - After running `npm install` or `npm run build`
 - When MCP servers aren't starting
-- Before running `/sync-dev-suite`
+- Before running `/reinstall-dev-suite`
 - When troubleshooting issues

@@ -1,0 +1,99 @@
+{
+  "name": "git-forgejo",
+  "description": "Git status, push, fetch and remote-tracking ref sync for Forgejo/Gitea via a trusted host broker (default) or direct HTTPS with ephemeral askpass credentials. Never exposes a shell or pushes uncommitted changes.",
+  "shortDescription": "Git push/sync via broker or Forgejo",
+  "category": "git",
+  "tools": [
+    "git_status",
+    "git_push",
+    "git_fetch",
+    "git_sync_refs"
+  ],
+  "envVars": [
+    {
+      "name": "GIT_FORGEJO_BROKER_URL",
+      "description": "Base URL of the trusted git broker (http/https, no credentials in URL). When set, mode 'auto' uses the broker.",
+      "default": "",
+      "required": false
+    },
+    {
+      "name": "GIT_FORGEJO_BROKER_TOKEN",
+      "description": "Agent token sent to the broker in the X-Agent-Token header.",
+      "default": "",
+      "secret": true,
+      "required": false
+    },
+    {
+      "name": "GIT_FORGEJO_BROKER_TOKEN_FILE",
+      "description": "Path to a file containing the broker agent token (alternative to GIT_FORGEJO_BROKER_TOKEN).",
+      "default": "",
+      "secret": true,
+      "required": false
+    },
+    {
+      "name": "GIT_FORGEJO_PROJECT",
+      "description": "Default Forgejo project slug for broker operations when 'project' is not passed.",
+      "default": "",
+      "required": false
+    },
+    {
+      "name": "GIT_FORGEJO_BROKER_TIMEOUT_MS",
+      "description": "Timeout in ms for broker HTTP requests (default 60000, min 1000, max 600000).",
+      "default": "60000",
+      "required": false
+    },
+    {
+      "name": "FORGEJO_URL",
+      "description": "Forgejo HTTPS base URL used for local push/fetch, e.g. https://forgejo.example.com (no credentials in URL).",
+      "default": "",
+      "required": false
+    },
+    {
+      "name": "FORGEJO_TOKEN",
+      "description": "Forgejo access token used via an ephemeral GIT_ASKPASS script in local mode.",
+      "default": "",
+      "secret": true,
+      "required": false
+    },
+    {
+      "name": "FORGEJO_TOKEN_FILE",
+      "description": "Path to a file containing the Forgejo access token (alternative to FORGEJO_TOKEN).",
+      "default": "",
+      "secret": true,
+      "required": false
+    },
+    {
+      "name": "GIT_MCP_ALLOWED_ROOTS",
+      "description": "Path-delimiter separated directories local repositories must stay inside (default: server working directory).",
+      "default": "",
+      "required": false
+    },
+    {
+      "name": "GIT_MCP_ALLOW_FORCE",
+      "description": "Set to '1' or 'true' to allow force: true pushes (--force-with-lease).",
+      "default": "",
+      "required": false
+    },
+    {
+      "name": "GIT_MCP_TIMEOUT_MS",
+      "description": "Timeout in ms for local git commands (default 120000).",
+      "default": "120000",
+      "required": false
+    },
+    {
+      "name": "GIT_MCP_MAX_OUTPUT_BYTES",
+      "description": "Per-stream output byte cap for local git commands (default 262144).",
+      "default": "262144",
+      "required": false
+    }
+  ],
+  "recommendedFor": [
+    "devops-expert",
+    "sysadmin-expert"
+  ],
+  "detectedWhen": [
+    "forgejo",
+    "gitea"
+  ],
+  "toolTimeoutMs": 120000
+}

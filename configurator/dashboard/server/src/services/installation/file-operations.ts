@@ -291,6 +291,13 @@ export interface InstalledAgentOptions {
   extraMcpServers?: string[];
   /** Grant the native `Skill` tool (for runtime skill discovery/loading). */
   grantSkillTool?: boolean;
+  /**
+   * MCP servers actually configured for this project. When given, `mcpServers:`
+   * and `mcp__<server>__*` tool entries naming any other server are dropped: an
+   * agent that lists a server the project never installed points the model at
+   * tools that do not exist. Omit to keep the source list unfiltered.
+   */
+  installedMcpServers?: readonly string[];
 }
 
 /**
@@ -367,7 +374,7 @@ function extendedSkillsProtocol(): string {
 }
 
 export function toInstalledAgentContent(content: string, opts: InstalledAgentOptions): string {
-  const { installedSkillFlatNames, extraMcpServers = [], grantSkillTool = false } = opts;
+  const { installedSkillFlatNames, extraMcpServers = [], grantSkillTool = false, installedMcpServers } = opts;
 
   if (!content.startsWith('---')) return content;
   const fmEnd = content.indexOf('\n---', 3);
@@ -427,6 +434,22 @@ export function toInstalledAgentContent(content: string, opts: InstalledAgentOpt
     }
   }
   for (const s of extraMcpServers) if (s && !mcpServers.includes(s)) mcpServers.push(s);
+
+  // Keep only servers this project actually has (plus the ones the installer
+  // adds itself). Tool entries are filtered the same way — but never down to an
+  // empty list, which would turn a restricted agent into one that inherits
+  // every tool.
+  if (installedMcpServers) {
+    const available = new Set([...installedMcpServers, ...extraMcpServers]);
+    for (let i = mcpServers.length - 1; i >= 0; i--) {
+      if (!available.has(mcpServers[i]!)) mcpServers.splice(i, 1);
+    }
+    const filtered = toolEntries.filter(t => {
+      const mcp = t.match(/^mcp__(.+?)__/);
+      return !mcp?.[1] || available.has(mcp[1]);
+    });
+    if (filtered.length > 0) toolEntries.splice(0, toolEntries.length, ...filtered);
+  }
 
   // Whether the agent restricted itself at all, decided before anything is
   // added. An agent with no `allowed-tools` inherits every tool by omission;
@@ -627,4 +650,28 @@ export function getServerEnvSpec(
   }
 
   return { values, secretNames };
+}
+
+/**
+ * Optional per-server tool timeout (ms) declared in `metadata.json` as
+ * `toolTimeoutMs`. Only positive integers within a sane bound are honoured.
+ */
+export function getServerToolTimeoutMs(serverName: string, devSuiteDir: string): number | undefined {
+  return readToolTimeoutFromMetadata(
+    path.join(devSuiteDir, 'mcp-servers', serverName, 'metadata.json')
+  );
+}
+
+export function readToolTimeoutFromMetadata(metadataPath: string): number | undefined {
+  if (!fs.existsSync(metadataPath)) return undefined;
+  try {
+    const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8')) as {
+      toolTimeoutMs?: unknown;
+    };
+    const value = metadata.toolTimeoutMs;
+    if (typeof value !== 'number' || !Number.isInteger(value)) return undefined;
+    return value >= 1000 && value <= 3_600_000 ? value : undefined;
+  } catch {
+    return undefined;
+  }
 }

@@ -73,26 +73,78 @@ describe('slash-command installation', () => {
     expect(files).not.toContain('release-promote.md');
   });
 
-  it('installs the project-facing commands and tracks them in the manifest', async () => {
+  it('installs the project-facing commands as skills and tracks them in the manifest', async () => {
     await install(['claude-code']);
 
-    expect(exists('.claude/commands/docs.md')).toBe(true);
-    expect(exists('.claude/commands/show-config.md')).toBe(true);
-    expect(exists('.claude/commands/README.md')).toBe(false);
-    expect(exists('.claude/commands/release-promote.md')).toBe(false);
+    // Commands are merged into skills in Claude Code; `/docs` resolves from here.
+    expect(exists('.claude/skills/docs/SKILL.md')).toBe(true);
+    expect(exists('.claude/skills/show-config/SKILL.md')).toBe(true);
+    expect(exists('.claude/skills/README')).toBe(false);
+    expect(exists('.claude/skills/release-promote')).toBe(false);
+    expect(exists('.claude/commands')).toBe(false);
 
     const manifest = readJson('.dev-suite-manifest.json');
-    const tracked = manifest.files.filter((f: { path: string }) =>
-      f.path.startsWith('.claude/commands/')
-    );
-    expect(tracked.map((f: { path: string }) => f.path).sort()).toEqual([
-      '.claude/commands/docs.md',
-      '.claude/commands/show-config.md',
-    ]);
+    const tracked = manifest.files
+      .filter((f: { path: string }) => ['.claude/skills/docs', '.claude/skills/show-config'].includes(f.path));
+    expect(tracked).toHaveLength(2);
     for (const f of tracked) {
       expect(f.target).toBe('claude-code');
-      expect(f.hash).toBeTruthy();
+      expect(f.type).toBe('skill');
     }
+  });
+
+  it('keeps the skill name equal to the directory and the source frontmatter intact', async () => {
+    write('commands/reconfigure.md', '---\nname: wrong-name\ndescription: x\ndisable-model-invocation: true\n---\nBody.\n');
+    await install(['claude-code']);
+
+    const body = fs.readFileSync(path.join(projectDir, '.claude/skills/reconfigure/SKILL.md'), 'utf-8');
+    expect(body).toMatch(/^name: reconfigure$/m);
+    expect(body).toMatch(/^disable-model-invocation: true$/m);
+  });
+
+  it('does not install the retired alias commands', () => {
+    write('commands/uninstall.md', '---\nname: uninstall\n---\nAlias.\n');
+    write('commands/sync-dev-suite.md', '---\nname: sync-dev-suite\n---\nAlias.\n');
+    expect(projectCommandFiles(devSuiteDir)).not.toContain('uninstall.md');
+    expect(projectCommandFiles(devSuiteDir)).not.toContain('sync-dev-suite.md');
+  });
+
+  it('never overwrites a user skill that shares a command name', async () => {
+    const userSkill = path.join(projectDir, '.claude/skills/docs');
+    fs.mkdirSync(userSkill, { recursive: true });
+    fs.writeFileSync(path.join(userSkill, 'SKILL.md'), '---\nname: docs\ndescription: mine\n---\nMine.\n');
+
+    await install(['claude-code']);
+
+    expect(fs.readFileSync(path.join(userSkill, 'SKILL.md'), 'utf-8')).toContain('Mine.');
+  });
+
+  it('migrates unchanged .claude/commands files an older install wrote, keeping edited and user ones', async () => {
+    // State of a project installed by a release that wrote .claude/commands.
+    const cmdDir = path.join(projectDir, '.claude/commands');
+    fs.mkdirSync(cmdDir, { recursive: true });
+    const old = '---\nname: docs\n---\nOld.\n';
+    fs.writeFileSync(path.join(cmdDir, 'docs.md'), old);
+    fs.writeFileSync(path.join(cmdDir, 'uninstall.md'), old);
+    fs.writeFileSync(path.join(cmdDir, 'show-config.md'), 'edited by the user\n');
+    fs.writeFileSync(path.join(cmdDir, 'my-own.md'), 'user command\n');
+    const { calculateFileHash } = await import('../../src/services/installation/file-operations.js');
+    fs.writeFileSync(path.join(projectDir, '.dev-suite-manifest.json'), JSON.stringify({
+      version: '1.0.0',
+      files: [
+        { path: '.claude/commands/docs.md', type: 'generated', hash: calculateFileHash(old), target: 'claude-code' },
+        { path: '.claude/commands/uninstall.md', type: 'generated', hash: calculateFileHash(old), target: 'claude-code' },
+        { path: '.claude/commands/show-config.md', type: 'generated', hash: calculateFileHash(old), target: 'claude-code' },
+      ],
+    }));
+
+    await install(['claude-code']);
+
+    expect(exists('.claude/commands/docs.md')).toBe(false);
+    expect(exists('.claude/commands/uninstall.md')).toBe(false);
+    expect(exists('.claude/commands/show-config.md')).toBe(true);
+    expect(exists('.claude/commands/my-own.md')).toBe(true);
+    expect(exists('.claude/skills/docs/SKILL.md')).toBe(true);
   });
 
   it('writes no commands when Claude Code is not a target', async () => {
@@ -100,18 +152,20 @@ describe('slash-command installation', () => {
 
     expect(exists('.claude/agents/typescript-expert.md')).toBe(true);
     expect(exists('.claude/commands')).toBe(false);
+    expect(exists('.claude/skills/docs')).toBe(false);
   });
 
-  it('uninstall removes its own commands but keeps user-authored ones', async () => {
+  it('uninstall removes its own command skills but keeps user-authored ones', async () => {
     await install(['claude-code']);
 
-    const userCommand = path.join(projectDir, '.claude/commands/my-own.md');
-    fs.writeFileSync(userCommand, '---\nname: my-own\n---\nMine.\n');
+    const userSkill = path.join(projectDir, '.claude/skills/my-own');
+    fs.mkdirSync(userSkill, { recursive: true });
+    fs.writeFileSync(path.join(userSkill, 'SKILL.md'), '---\nname: my-own\n---\nMine.\n');
 
     await svc.uninstall(projectDir);
 
-    expect(exists('.claude/commands/docs.md')).toBe(false);
-    expect(exists('.claude/commands/show-config.md')).toBe(false);
-    expect(fs.existsSync(userCommand)).toBe(true);
+    expect(exists('.claude/skills/docs')).toBe(false);
+    expect(exists('.claude/skills/show-config')).toBe(false);
+    expect(fs.existsSync(path.join(userSkill, 'SKILL.md'))).toBe(true);
   });
 });

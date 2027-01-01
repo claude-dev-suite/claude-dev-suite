@@ -19,6 +19,13 @@ allowed-tools: Read, Grep, Glob, Write, Edit
 
 > **Deep Knowledge**: Use `mcp__documentation__fetch_docs` with technology: `maestro`.
 
+## Reference Files
+
+Detailed reference material lives in sibling files — read only when the task needs it:
+
+- [quick-ref/ci-cloud.md](quick-ref/ci-cloud.md) — Maestro Cloud runner and GitHub Actions CI; read when running flows in CI.
+- [quick-ref/wallet-patterns.md](quick-ref/wallet-patterns.md) — send-transaction and backup/restore flows, biometric/permission handling; read when testing those scenarios.
+
 ## Why Maestro
 
 | Feature | Maestro | Espresso/XCUITest | Detox/Appium |
@@ -330,174 +337,6 @@ Opens browser at `http://localhost:9999`. Connects to running emulator/device. Y
 - Export to YAML flow
 
 Use to bootstrap tests, then refine in code.
-
-## Cloud Runner (mobile.dev)
-
-```bash
-# Run tests on cloud devices
-maestro cloud --apiKey=$MAESTRO_API_KEY \
-    apps/android/app-debug.apk \
-    .maestro/flows/
-
-# iOS
-maestro cloud --apiKey=$MAESTRO_API_KEY \
-    apps/ios/build/BHODL.app \
-    .maestro/flows/
-```
-
-Free tier: limited monthly minutes. Paid tier for parallel runs, more devices, screenshots/videos retention.
-
-## CI Integration
-
-### GitHub Actions
-
-```yaml
-# .github/workflows/e2e.yml
-name: Maestro E2E
-on: [pull_request]
-
-jobs:
-  android:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with: { java-version: '17', distribution: 'temurin' }
-
-      - name: Build APK
-        run: ./gradlew :apps:android:assembleDebug
-
-      - name: Setup Maestro
-        run: |
-            curl -Ls "https://get.maestro.mobile.dev" | bash
-            echo "$HOME/.maestro/bin" >> $GITHUB_PATH
-
-      - uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 33
-          arch: x86_64
-          script: |
-            adb install apps/android/app/build/outputs/apk/debug/app-debug.apk
-            maestro test .maestro/flows/
-
-  ios:
-    runs-on: macos-14
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build app for simulator
-        run: |
-            xcodebuild -scheme BHODL -sdk iphonesimulator \
-              -destination 'platform=iOS Simulator,name=iPhone 15' build
-
-      - name: Setup Maestro
-        run: |
-            curl -Ls "https://get.maestro.mobile.dev" | bash
-            echo "$HOME/.maestro/bin" >> $GITHUB_PATH
-            brew install facebook/fb/idb-companion
-
-      - run: maestro test .maestro/flows/
-```
-
-### Cloud Mode (Simpler CI)
-
-```yaml
-- name: Run on Maestro Cloud
-  run: |
-    maestro cloud --apiKey=${{ secrets.MAESTRO_API_KEY }} \
-        apps/android/app-debug.apk \
-        .maestro/flows/
-```
-
-No emulator setup needed.
-
-## Test Patterns for Wallet Apps
-
-### Send transaction (mocked backend)
-
-```yaml
-appId: com.bhodl.android
----
-- launchApp:
-    clearState: true
-- runFlow: ../helpers/restore_test_wallet.yaml
-
-- tapOn: "Send"
-- inputText: "tb1q...test_address"
-- tapOn:
-    id: "amount_field"
-- inputText: "1000"
-- tapOn: "Continue"
-
-- assertVisible: "Confirm send"
-- assertVisible: "1000 sats"
-- assertVisible:
-    text: "tb1q.*"
-
-- tapOn: "Confirm"
-- tapOn: "Authenticate"            # biometric prompt — needs special handling
-
-# Biometric: in regtest/staging build, replace with bypass button
-- tapOn: "Use test biometric"
-
-- assertVisible:
-    text: "Sent successfully"
-    timeout: 30000
-
-- takeScreenshot: "after_send"
-```
-
-### Backup & restore flow
-
-```yaml
-appId: com.bhodl.android
----
-- launchApp:
-    clearState: true
-
-# Create wallet, get seed
-- tapOn: "Create new wallet"
-- copyTextFrom:
-    id: "seed_phrase"
-- evalScript: ${output.seed = maestro.copiedText}
-- tapOn: "I've backed up"
-
-# Wipe and restore
-- launchApp:
-    clearState: true
-- tapOn: "Restore wallet"
-- inputText: ${output.seed}
-- tapOn: "Restore"
-
-- assertVisible: "Wallet restored"
-- assertVisible: "Balance: 0 sats"
-```
-
-## Biometric / Permission Handling
-
-Maestro can grant permissions on launch:
-
-```yaml
-- launchApp:
-    permissions:
-        camera: allow
-        location: deny
-        notifications: allow
-```
-
-For biometric, build a **debug-only test mode** in your app that accepts a fixed test PIN instead of real biometric — Maestro can't simulate Face/Touch ID prompts.
-
-```kotlin
-// Android
-class BiometricAuthHelper {
-    fun authenticate(callback: (Boolean) -> Unit) {
-        if (BuildConfig.DEBUG && System.getenv("MAESTRO_TEST") == "1") {
-            callback(true)                                // bypass for E2E
-            return
-        }
-        // real biometric prompt
-    }
-}
-```
 
 ## Performance & Best Practices
 

@@ -15,6 +15,8 @@ import {
   writeCopilotCliMcpConfig,
   writeCursorMcpConfig,
   writeKimiMcpConfig,
+  portableArgs,
+  findNonPortableKimiEntries,
   McpConfigParseError,
 } from '../../../src/services/targets/writers/mcp-config.writer.js';
 import type { McpServerEntry } from '../../../src/services/targets/target-adapter.js';
@@ -316,3 +318,214 @@ describe('portable output', () => {
 function path_isAbsolutish(p: string): boolean {
   return p.startsWith('/') || /^[A-Za-z]:/.test(p);
 }
+
+/**
+ * Secret-env launcher: with `secretLauncher` set, no surface carries the
+ * secret — neither the literal nor a `${VAR}` reference, which an assistant
+ * would expand from one machine-wide environment shared by every project.
+ */
+describe('secret-env launcher output', () => {
+  const SECRET = 'postgres://u:pw@h:5432/db';
+  const LAUNCHED: Record<string, McpServerEntry> = {
+    'database-query': {
+      command: 'node',
+      args: ['C:\\work\\proj\\.mcp-servers\\database-query\\dist\\index.js'],
+      env: { DATABASE_URL: SECRET, DB_POOL_SIZE: '5' },
+      entryRelPath: '.mcp-servers/database-query/dist/index.js',
+      secretEnvNames: ['DATABASE_URL'],
+      secretLauncher: {
+        storeId: 'proj-0123456789abcdef',
+        relPath: '.mcp-servers/secret-env-launch.mjs',
+        absPath: 'C:\\work\\proj\\.mcp-servers\\secret-env-launch.mjs',
+      },
+    },
+    documentation: {
+      command: 'node',
+      args: ['C:\\work\\proj\\.mcp-servers\\documentation\\dist\\index.js'],
+      env: { KB_BRANCH: 'main' },
+      entryRelPath: '.mcp-servers/documentation/dist/index.js',
+      secretEnvNames: [],
+      secretLauncher: {
+        storeId: 'proj-0123456789abcdef',
+        relPath: '.mcp-servers/secret-env-launch.mjs',
+        absPath: 'C:\\work\\proj\\.mcp-servers\\secret-env-launch.mjs',
+      },
+    },
+  };
+
+  const entryOf = (json: string, key = 'mcpServers') => JSON.parse(json)[key]['database-query'];
+
+  it('Claude Code: node + launcher + store id + names + server entry, and no secret key in env', () => {
+    const json = writeClaudeCodeMcpConfig(LAUNCHED);
+    const entry = entryOf(json);
+    expect(entry.command).toBe('node');
+    expect(entry.args).toEqual([
+      '${CLAUDE_PROJECT_DIR:-.}/.mcp-servers/secret-env-launch.mjs',
+      'proj-0123456789abcdef',
+      'DATABASE_URL',
+      '${CLAUDE_PROJECT_DIR:-.}/.mcp-servers/database-query/dist/index.js',
+    ]);
+    expect(entry.env).toEqual({ DB_POOL_SIZE: '5' });
+    expect(json).not.toContain(SECRET);
+    expect(json).not.toContain('${DATABASE_URL}');
+  });
+
+  it('leaves a server without secrets exactly as before', () => {
+    const doc = JSON.parse(writeClaudeCodeMcpConfig(LAUNCHED)).mcpServers.documentation;
+    expect(doc.args).toEqual(['${CLAUDE_PROJECT_DIR:-.}/.mcp-servers/documentation/dist/index.js']);
+    expect(doc.env).toEqual({ KB_BRANCH: 'main' });
+  });
+
+  it('every JSON surface uses the launcher with its own root token, and carries no secret', () => {
+    const cases: Array<[string, string, string | undefined]> = [
+      [writeCursorMcpConfig(LAUNCHED), 'mcpServers', '${workspaceFolder}'],
+      [writeVsCodeMcpConfig(LAUNCHED), 'servers', '${workspaceFolder}'],
+      [writeCopilotCliMcpConfig(LAUNCHED), 'mcpServers', undefined],
+      [writeKimiMcpConfig(LAUNCHED), 'mcpServers', undefined],
+    ];
+    for (const [json, key, token] of cases) {
+      const entry = entryOf(json, key);
+      const prefix = token ? `${token}/` : '';
+      expect(entry.args[0]).toBe(`${prefix}.mcp-servers/secret-env-launch.mjs`);
+      expect(entry.args.slice(1, 3)).toEqual(['proj-0123456789abcdef', 'DATABASE_URL']);
+      expect(entry.args[3]).toBe(`${prefix}.mcp-servers/database-query/dist/index.js`);
+      expect(entry.env).toEqual({ DB_POOL_SIZE: '5' });
+      expect(json).not.toContain(SECRET);
+      expect(json).not.toMatch(/\$\{?(env:)?DATABASE_URL\}?/);
+    }
+  });
+
+  it('falls back to the absolute launcher path when it is not inside the project', () => {
+    const outside: Record<string, McpServerEntry> = {
+      'database-query': {
+        ...LAUNCHED['database-query']!,
+        entryRelPath: undefined,
+        args: ['/main/.mcp-servers/database-query/dist/index.js'],
+        secretLauncher: { storeId: 'main-0123456789abcdef', absPath: '/main/.mcp-servers/secret-env-launch.mjs' },
+      },
+    };
+    const entry = entryOf(writeClaudeCodeMcpConfig(outside));
+    expect(entry.args).toEqual([
+      '/main/.mcp-servers/secret-env-launch.mjs',
+      'main-0123456789abcdef',
+      'DATABASE_URL',
+      '/main/.mcp-servers/database-query/dist/index.js',
+    ]);
+  });
+
+  it('without a launcher on disk, the reference rendering is unchanged', () => {
+    const noLauncher = { 'database-query': { ...LAUNCHED['database-query']!, secretLauncher: undefined } };
+    expect(entryOf(writeClaudeCodeMcpConfig(noLauncher)).env.DATABASE_URL).toBe('${DATABASE_URL}');
+  });
+});
+
+
+describe('Kimi portability, timeouts and foreign machine-local entries', () => {
+  it('emits relative bundle args with entry toolTimeoutMs and no type discriminator', () => {
+    const entry: Record<string, McpServerEntry> = {
+      'deploy-manager': {
+        command: 'node',
+        args: ['C:\\proj\\.mcp-servers\\deploy-manager\\dist\\index.js'],
+        env: { DEPLOY_BROKER_URL: 'http://kimi-deploy-broker:8080', DEPLOY_PROJECT: 'finance' },
+        entryRelPath: '.mcp-servers/deploy-manager/dist/index.js',
+        toolTimeoutMs: 300000,
+      },
+    };
+    const parsed = JSON.parse(writeKimiMcpConfig(entry));
+    expect(parsed.mcpServers['deploy-manager']).toEqual({
+      command: 'node',
+      args: ['.mcp-servers/deploy-manager/dist/index.js'],
+      env: { DEPLOY_BROKER_URL: 'http://kimi-deploy-broker:8080', DEPLOY_PROJECT: 'finance' },
+      toolTimeoutMs: 300000,
+    });
+  });
+
+  it('preserves user Kimi lifecycle/timeout fields on managed entries without merging stale env/args', () => {
+    const existing = JSON.stringify({
+      mcpServers: {
+        documentation: {
+          command: 'node',
+          args: ['C:/old/machine/path/index.js'],
+          env: { GONE: '1' },
+          enabled: false,
+          toolTimeoutMs: 120000,
+          startupTimeoutMs: 45000,
+          enabledTools: ['a'],
+          disabledTools: ['b'],
+          cwd: '/workspace',
+          type: 'stdio',
+          url: 'http://stale.example/mcp',
+        },
+      },
+    });
+    const parsed = JSON.parse(writeKimiMcpConfig(SERVERS, { existing }));
+    const doc = parsed.mcpServers.documentation;
+    expect(doc.args).toEqual(SERVERS.documentation.args);
+    expect(doc.env).toEqual({ KB_BRANCH: 'main' });
+    expect(doc.enabled).toBe(false);
+    expect(doc.toolTimeoutMs).toBe(120000);
+    expect(doc.startupTimeoutMs).toBe(45000);
+    expect(doc.enabledTools).toEqual(['a']);
+    expect(doc.disabledTools).toEqual(['b']);
+    expect(doc.cwd).toBe('/workspace');
+    expect(doc).not.toHaveProperty('url');
+    expect(doc).not.toHaveProperty('type');
+  });
+
+  it('keeps foreign uv run / C:/ entries even when listed in previouslyManaged, and leaves them byte-identical', () => {
+    const serverMgmt = {
+      command: 'uv',
+      args: ['run', 'C:/Users/mario/Desktop/projects/personal/server-config/mcp-server/server.py'],
+      env: { LOCAL_ONLY: '1' },
+    };
+    const nodeAbs = {
+      command: 'node',
+      args: ['C:\\Users\\mario\\tools\\local-server\\index.js'],
+    };
+    const existing = JSON.stringify({
+      mcpServers: { 'server-mgmt': serverMgmt, 'local-node': nodeAbs },
+    });
+    const parsed = JSON.parse(writeKimiMcpConfig(SERVERS, {
+      existing,
+      previouslyManaged: ['server-mgmt', 'local-node'],
+    }));
+    expect(parsed.mcpServers['server-mgmt']).toEqual(serverMgmt);
+    expect(parsed.mcpServers['local-node']).toEqual(nodeAbs);
+  });
+
+  it('still removes stale dev-suite bundle entries listed in previouslyManaged', () => {
+    const existing = JSON.stringify({
+      mcpServers: {
+        'api-tester': { command: 'node', args: ['/old/.mcp-servers/api-tester/dist/index.js'] },
+      },
+    });
+    const parsed = JSON.parse(writeKimiMcpConfig(SERVERS, {
+      existing,
+      previouslyManaged: ['api-tester'],
+    }));
+    expect(parsed.mcpServers['api-tester']).toBeUndefined();
+  });
+
+  it('portableArgs rewrites Windows bundle path regardless of drive/path casing', () => {
+    const entry: McpServerEntry = {
+      command: 'node',
+      args: ['C:\\WORK\\PROJ\\.MCP-SERVERS\\X\\DIST\\INDEX.JS'],
+      env: {},
+      entryRelPath: '.mcp-servers/x/dist/index.js',
+    };
+    expect(portableArgs(entry)[0]).toBe('.mcp-servers/x/dist/index.js');
+  });
+
+  it('findNonPortableKimiEntries reports uv run and C:/ scripts without flagging bundle entries', () => {
+    const text = JSON.stringify({
+      mcpServers: {
+        'server-mgmt': { command: 'uv', args: ['run', 'C:/Users/mario/server.py'] },
+        'deploy-manager': { command: 'node', args: ['.mcp-servers/deploy-manager/dist/index.js'] },
+        'user-http': { url: 'https://example.test/mcp' },
+      },
+    });
+    const found = findNonPortableKimiEntries(text);
+    expect(found.map(f => f.name)).toEqual(['server-mgmt']);
+    expect(found[0]!.reasons.join(' ')).toContain('uv');
+  });
+});

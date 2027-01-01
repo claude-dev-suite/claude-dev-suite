@@ -24,10 +24,11 @@ spring:
     baseline-on-migrate: true
     locations: classpath:db/migration
 
-  # Jackson Configuration
+  # Jackson Configuration (Boot 4 / Jackson 3: date features moved to datatype.datetime)
   jackson:
-    serialization:
-      write-dates-as-timestamps: false
+    datatype:
+      datetime:
+        write-dates-as-timestamps: false
     deserialization:
       fail-on-unknown-properties: false
 

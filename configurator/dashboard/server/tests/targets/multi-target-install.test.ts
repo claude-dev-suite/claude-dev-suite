@@ -241,6 +241,32 @@ describe('multi-target install', () => {
     expect(kimiFiles.some((f: { path: string }) => f.path === '.kimi-code/agents/typescript-expert.md')).toBe(true);
   });
 
+  it('Kimi generated entry is relative with metadata toolTimeoutMs and keeps foreign local entries', async () => {
+    const metaPath = path.join(devSuiteDir, 'mcp-servers', 'documentation', 'metadata.json');
+    const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
+    meta.toolTimeoutMs = 300000;
+    fs.writeFileSync(metaPath, JSON.stringify(meta));
+
+    fs.mkdirSync(path.join(projectDir, '.kimi-code'), { recursive: true });
+    const foreign = {
+      command: 'uv',
+      args: ['run', 'C:/Users/mario/Desktop/projects/personal/server-config/mcp-server/server.py'],
+    };
+    fs.writeFileSync(path.join(projectDir, '.kimi-code', 'mcp.json'), JSON.stringify({
+      mcpServers: { 'server-mgmt': foreign },
+    }));
+
+    await install(['kimi-code']);
+
+    const kimiMcp = readJson('.kimi-code/mcp.json');
+    expect(kimiMcp.mcpServers.documentation).toEqual({
+      command: 'node',
+      args: ['.mcp-servers/documentation/dist/index.js'],
+      toolTimeoutMs: 300000,
+    });
+    expect(kimiMcp.mcpServers['server-mgmt']).toEqual(foreign);
+  });
+
   it('leaves an unparseable existing MCP file untouched and reports it', async () => {
     fs.mkdirSync(path.join(projectDir, '.cursor'), { recursive: true });
     const garbage = '{ not json at all';

@@ -36,8 +36,6 @@ import {
   DEFAULT_TARGET,
 } from '../targets/target-layout.js';
 import { writePathScopedRules } from './path-scoped-rules.js';
-import { projectCommandFiles } from './commands.js';
-import { getDevSuiteDir } from '../../utils/dev-suite-dir.js';
 
 const logger = getLogger('ClaudeMdService');
 import { RULE_FILE_MARKER } from '../targets/writers/path-scoped-rules.writer.js';
@@ -382,8 +380,8 @@ export function generateDevSuiteSection(opts: InstructionsSectionOptions): strin
     // something they cannot do. For them the same list is guidance: which
     // expertise to apply, not whom to hand off to.
     const closing = anyTargetLoadsAgents(opts.targets ?? [DEFAULT_TARGET])
-      ? '**Important**: Always delegate tasks to the most appropriate specialist agent.'
-      : '**Important**: These are areas of expertise to apply, not separate agents to call — this assistant loads no agent files. Follow the guidance of whichever entry matches the work.';
+      ? 'Delegate each task to the specialist agent that matches it.'
+      : 'These are areas of expertise to apply, not separate agents to call — this assistant loads no agent files. Follow the guidance of whichever entry matches the work.';
     alwaysOnRouting = `
 
 ## Agent Routing (Always Active)
@@ -474,49 +472,17 @@ without data fetching: those paths never match. Set \`integrationValidation\` to
 \`"off"\` in \`.dev-suite.json\` to switch the check off entirely.`;
   }
 
-  // Slash commands are Claude-Code-only: `installation/commands.ts` writes them
-  // into `.claude/commands` and nothing else reads that directory. Advertising
-  // them in the shared AGENTS.md promised six other assistants commands they
-  // cannot run — the same mistake already corrected twenty lines above for the
-  // validation section.
-  //
-  // The list is also derived rather than hardcoded: the two names below were
-  // stale, while `projectCommandFiles()` installs every non-maintainer command.
-  let commandsSection = '';
-  if ((opts.targets ?? [DEFAULT_TARGET]).includes('claude-code')) {
-    const commandNames = listProjectCommandNames();
-    if (commandNames.length > 0) {
-      const list = commandNames.map(name => `- \`/${name}\``).join('\n');
-      commandsSection = `\n\n## Commands\n\n${list}`;
-    }
-  }
+  // No Commands section: the installed commands are skills, already listed in
+  // Claude Code's `/` menu with their descriptions. Repeating them here cost
+  // always-on context and promised the other assistants commands they cannot run.
 
   return `${DEV_SUITE_START_MARKER}
 # Dev-Suite Configuration
 
 ## Installed Agents
 
-${agentList}${customAgentsSection}${alwaysOnRouting}${scopedSection}${inlineSkillProtocol(opts)}${validationSection}${commandsSection}
+${agentList}${customAgentsSection}${alwaysOnRouting}${scopedSection}${inlineSkillProtocol(opts)}${validationSection}
 ${DEV_SUITE_END_MARKER}`;
-}
-
-/**
- * Slash command names dev-suite installs into `.claude/commands`, without the
- * `.md` extension.
- *
- * Derived from the same source `installCommands()` copies from, so the AGENTS.md
- * list can never drift from what is actually on disk. Degrades to an empty list
- * (and therefore no section) if the catalog cannot be read.
- */
-function listProjectCommandNames(): string[] {
-  try {
-    return projectCommandFiles(getDevSuiteDir())
-      .map(f => f.replace(/\.md$/, ''))
-      .sort();
-  } catch (error) {
-    logger.warn('Could not list project commands — omitting the Commands section', { error });
-    return [];
-  }
 }
 
 /**

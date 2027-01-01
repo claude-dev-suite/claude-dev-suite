@@ -16,7 +16,7 @@
  */
 
 import type { McpServerEntry } from '../target-adapter.js';
-import { portableArgs, portableEnv } from './mcp-config.writer.js';
+import { launchSpec } from './mcp-config.writer.js';
 import { McpConfigParseError, type McpMergeOptions } from './mcp-config.writer.js';
 
 /** Instruction files Gemini must be told to read (order preserved). */
@@ -80,10 +80,10 @@ function mergeServers(
   // expansion is confirmed inside `env` but not in `args`, so the credential
   // becomes a reference while the path is only made project-relative.
   for (const [name, entry] of Object.entries(ours)) {
-    const env = portableEnv(entry, varName => '$' + varName);
+    const { args, env } = launchSpec(entry, undefined, varName => '$' + varName);
     merged[name] = {
       command: entry.command,
-      args: portableArgs(entry),
+      args,
       ...(Object.keys(env).length > 0 ? { env } : {}),
     };
   }

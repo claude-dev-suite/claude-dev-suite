@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.20.0] - 2027-01-01
+
+Trusted host-side Git push and Docker deployment for sandboxed agents (`git-forgejo` and `deploy-manager` MCP servers), encrypted MCP secrets at rest and legacy adoption, headless CLI installation, and progressive-disclosure skill references.
+
 ### Fixed
 
 - **Java memory profiling works on JDK 25.** G1's `jcmd GC.heap_info` output now
@@ -23,6 +27,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **`git-forgejo` and `deploy-manager` MCP servers + `kimi-bridge` broker spec** — two Node 22 stdio servers bundled self-contained with esbuild (no `uv`, no Python). `git-forgejo` provides `git_status`, `git_push`, `git_fetch` and `git_sync_refs` via a trusted host broker (`X-Agent-Token`, `GIT_FORGEJO_PROJECT`) or direct Forgejo HTTPS with remote URL normalization per-command, ephemeral `GIT_ASKPASS` (token via child env, script removed in `finally`), `safe.directory` per call, opt-in-only force (`GIT_MCP_ALLOW_FORCE`), post-push `ls-remote` verification and tracking-ref alignment without resetting local branches. `deploy-manager` provides `deploy_plan` (also `deploy_run({dry_run: true})`), `deploy_run`, `deploy_rollback` and `deploy_status` against a broker job API with `Idempotency-Key` retries and bounded long-poll waits (`DEPLOY_MCP_WAIT_TIMEOUT_MS` default 240s, safe non-error `JOB_STILL_RUNNING` result carrying `job_id`), 80-line redacted `log_tail` and structured `rolled_back` results. Added `toolTimeoutMs` metadata propagation to Kimi `.kimi-code/mcp.json` (120s / 300s respectively). Full server-side broker integration spec and ready-to-run server session prompt: `docs/kimi-bridge-deploy-broker.md`, `docs/kimi-bridge-server-config-prompt.md`.
+- **Optional `docker-manager` policy guardrails (off by default)** — `DOCKER_MCP_ALLOWED_ACTIONS` allowlist (`tool` or `tool.action`) and `DOCKER_MCP_SAFE_MODE` profile blocking `docker_run`, non-dry-run prune, `down --volumes` and volume-removing container removal before any CLI spawn (`code: "POLICY_DENIED"`). Local behavior without env vars is unchanged.
+- **Kimi MCP writer portability and safety** — `writeKimiMcpConfig` preserves documented user fields (`enabled`, `toolTimeoutMs`, `startupTimeoutMs`, `enabledTools`, `disabledTools`, `cwd`) on managed entries while still replacing stale `env`/`args`/`command` and never merging stray `url`/`type`; protects foreign machine-local entries (`uv run`, Python scripts, absolute script paths outside `.mcp-servers/`) from `previouslyManaged` deletion and from uninstall unmerge; adds non-mutating `findNonPortableKimiEntries()` diagnostic for detecting `C:/...` or `uv` entries committed to `.kimi-code/mcp.json`; makes `portableArgs` case-insensitive when matching Windows bundle paths.
 - **`dev-suite init`, the wizard without a window** — published as
   `npx @claude-dev-suite/cli init`. It detects the stack, selects what the
   wizard pre-selects (recommended agents, MCP servers and rules; the assistants
@@ -44,7 +51,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   command whose stdout is its output. In headless mode all levels go to
   stderr, the default level is `warn`, and nothing is written to disk.
 
+### Security
+
+- **MCP secrets are encrypted at rest on Windows and no longer appear in any
+  MCP config.** The per-project secret store (`~/.dev-suite/env/<id>.json`)
+  now DPAPI-encrypts each value (CurrentUser scope, `"enc": "dpapi"`) through
+  `powershell.exe`, with values on stdin, never in argv or logs; a legacy
+  plaintext record is still read and is re-written encrypted by the next
+  install, sync or migration. Linux and macOS keep the 0600 plaintext file. A
+  server that declares a `secret: true` variable is now started through a
+  dependency-free launcher installed as `.mcp-servers/secret-env-launch.mjs`
+  (`node <launcher> <storeId> <NAMES> <server entry>`), which decrypts the
+  project's own values at start-up — on every assistant surface, so the
+  `${VAR}` reference (expanded from one machine-wide environment, wrong as soon
+  as two projects use `DATABASE_URL`) and the VS Code / Copilot CLI / Kimi
+  literal fallback are both gone. The store's value wins over an inherited
+  one; a missing secret fails the launch loudly, by name.
+- **Migration of existing projects.** Recovery imports a secret still written
+  as a literal into the encrypted store, ignores a `${VAR}` reference instead
+  of storing it as the credential, and the rewrite that follows uses the
+  launcher. After a successful reinstall, secret literals are redacted from
+  dev-suite's own `.dev-suite-backup*` directories. New
+  `dev-suite migrate-secrets <projectPath>` does the same for a project's MCP
+  configs alone — backup, import, launcher, rewrite, redact, verify — and works
+  from `.dev-suite.json` without a manifest.
+- **Request logs no longer contain wizard env values.** Install bodies were
+  logged with `envVars` intact (`DATABASE_URL` matched no redacted field name).
+
 ### Changed
+
+- **Oversized skills follow progressive disclosure** — every `SKILL.md` over 500 lines now keeps its workflow and quick patterns under 400 lines and moves long reference sections, unchanged, into linked `quick-ref/` files.
 
 - **The desktop installers are the first thing the README offers.** Every
   release has shipped installers for Windows, macOS and Linux, but the README
@@ -63,6 +99,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   16 → 17 in `api-explorer`; it builds and its suite passes unchanged. The
   dashboard lockfile shrinks by ~1,500 lines because electron-builder 26.15
   dropped the `fs-extra`/`@npmcli` dependency trees it used to carry.
+- **Slash commands install as skills.** Claude Code has merged custom commands
+  into skills, and `name:` is a skill field, not a command one. Each command is
+  now written to `.claude/skills/<name>/SKILL.md` (owned and tracked like any
+  other skill), the side-effect ones (`/init-project`, `/ui-wizard`,
+  `/reconfigure`, `/generate`, `/reinstall-dev-suite`, `/uninstall-dev-suite`,
+  `/release-promote`) carry `disable-model-invocation: true`, and the next
+  install or Sync removes the unchanged `.claude/commands/*.md` copies an older
+  install wrote — an edited copy is left in place. The deprecated aliases
+  `/uninstall` and `/sync-dev-suite` are no longer shipped; use
+  `/uninstall-dev-suite` and `/reinstall-dev-suite`.
+- **Generated `.claude/settings.json` carries `$schema` and secret-file deny
+  rules** — `Read(./.env)`, `Read(./.env.local)`, `Read(./.env.*.local)`,
+  `Read(./.env.production)`, appended to the user's own `permissions.deny`.
+  Not `.env.*`, which would also hide `.env.example`.
+- **Hook commands are anchored at `"$CLAUDE_PROJECT_DIR"`.** A bare
+  `node .claude/hooks/…` resolved against Claude's current directory and failed
+  after any `cd`. The output filters now run as `bash "$CLAUDE_PROJECT_DIR"/…`
+  instead of relying on the exec bit. On Windows this form needs Git Bash, which
+  Claude Code uses for hooks whenever it is installed. The `suggest-skills` hook
+  also matches the subagent tool under its current name, `Agent`, as well as
+  `Task`.
+- **Shorter generated instructions.** The `## Commands` list in `AGENTS.md`
+  duplicated Claude Code's `/` menu and is gone, as is the `**Important**:`
+  emphasis; path-scoped rule files carry each agent's first sentence instead of
+  its whole description and name the `Agent` tool rather than `Task`.
+  `decision-model-expert` and `rag-expert` no longer get the `data` rule, whose
+  `*.csv`/`*.parquet` globs sent the model to them for spreadsheet work.
+- **`qa-expert` and `security-expert` can edit files.** Their bodies default to
+  applying fixes with Edit/Write, but `allowed-tools` granted neither.
 
 ### Fixed
 
@@ -70,6 +135,49 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   never-ending JVM a 4-second window, and on a loaded runner the source launcher
   compiling the fixture could use most of it, leaving a recording with no
   execution samples. The window is now 8 seconds.
+
+- **Pre-manifest installs can be brought up to date: `dev-suite adopt-legacy
+  <path> --yes`.** Projects from the 1.1.x releases have `.dev-suite.json` but
+  no manifest, so `reinstall` refused them and `init` kept their agents and
+  commands as hand-written. The command re-installs the selection the record
+  lists (`agents.enabled`, `mcpServers.enabled` + `pending`) for Claude Code,
+  imports literal secrets from the old `.mcp.json` into the encrypted store,
+  redacts them from dev-suite's backups and verifies none is left. Any install
+  into such a project now adopts the files that carry dev-suite's fingerprints —
+  an agent whose `name:` is a catalog id and that has `allowed-tools:`,
+  `mcp_servers:` or a catalog `<category>/<name>` skill entry; a catalog
+  command with matching `name:` and a `description:` — after backing them up
+  under `.dev-suite-backup/legacy-adopt/`. Anything else is kept and reported.
+- **Frontmatter-less legacy skills are migrated too.** The oldest catalog
+  skills had no YAML, so the name+description match could not see them; in a
+  project with a dev-suite record, a SKILL.md with no frontmatter at a catalog
+  skill's `<category>/<name>` path (or in a folder named after its flattened
+  name) is now backed up and replaced. Paths the catalog does not have are
+  never touched.
+- **Installed skills always resolve under the name agents preload.** A skill
+  directory left by an older install — copied byte-for-byte, so
+  `mobile-react-native/` still said `name: react-native`, and untracked because
+  it predated tracking — was skipped by every later install, which nevertheless
+  pointed agents at it and never cleaned it up. Such copies (recognised by a
+  frontmatter name *and* description matching a catalog skill) are now backed
+  up to `.dev-suite-backup/legacy-skills/` and replaced, orphans included; the
+  nested `.claude/skills/<category>/<name>/` layout, which Claude Code does not
+  discover at all, is migrated to the flat one the same way. A hand-written
+  skill occupying the name is left alone and dev-suite's copy is installed
+  beside it under a suffixed name that the agent then references.
+- **Agents no longer reference MCP servers the project did not install** —
+  `mcpServers:` and `mcp__<server>__*` tool entries are filtered to the
+  project's servers (never down to an empty allowlist).
+- **An unparseable `.claude/settings.json` is no longer replaced with `{}`.** It
+  is backed up under `.dev-suite-backup/invalid-settings/`, left untouched, and
+  reported as a skipped capability; the integration-validator hook is not
+  written into it either.
+- **The manifest records the running version** instead of a fixed `1.0.0`.
+- **Automation recipes write only schema-valid hook keys** — no `_recipeId` tag
+  (entries are identified by their own command) and `timeout` on the handler,
+  not the matcher group.
+- **The lazy-mode `_README.md` no longer embeds an absolute machine path** or
+  claims `DEV_SUITE_ROOT` is set in `.mcp.json`.
 
 - **Detection reads npm, yarn and pnpm workspace packages.** The directory
   scan stopped one level down, so in an `apps/*` + `packages/*` workspace it

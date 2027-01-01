@@ -103,3 +103,32 @@ describe('writeGeminiSettings — portable output', () => {
     expect(out).not.toContain('postgres://');
   });
 });
+
+describe('writeGeminiSettings — secret-env launcher', () => {
+  it('uses the launcher and drops the secret from env', () => {
+    const out = writeGeminiSettings({
+      'database-query': {
+        command: 'node',
+        args: ['/abs/project/.mcp-servers/database-query/dist/index.js'],
+        env: { DATABASE_URL: 'postgres://u:pw@h/db' },
+        entryRelPath: '.mcp-servers/database-query/dist/index.js',
+        secretEnvNames: ['DATABASE_URL'],
+        secretLauncher: {
+          storeId: 'project-0123456789abcdef',
+          relPath: '.mcp-servers/secret-env-launch.mjs',
+          absPath: '/abs/project/.mcp-servers/secret-env-launch.mjs',
+        },
+      },
+    });
+    const entry = JSON.parse(out).mcpServers['database-query'];
+    expect(entry.args).toEqual([
+      '.mcp-servers/secret-env-launch.mjs',
+      'project-0123456789abcdef',
+      'DATABASE_URL',
+      '.mcp-servers/database-query/dist/index.js',
+    ]);
+    expect(entry.env).toBeUndefined();
+    expect(out).not.toContain('postgres://');
+    expect(out).not.toContain('$DATABASE_URL');
+  });
+});

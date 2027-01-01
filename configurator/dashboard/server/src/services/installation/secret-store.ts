@@ -10,13 +10,23 @@
  * system of record: in a checkout without them, a reinstall recovered `{}` and
  * silently wiped every credential.
  *
- * Secrets now live outside the repository, in `~/.dev-suite/env/<id>.json` with
- * mode 0600 — beside `credentials.json`, whose ownership model this mirrors
- * (see services/credentials.service.ts). The MCP configs still receive the
- * literal value, because `${env:VAR}` interpolation is only documented for some
- * of the supported assistants; the store is what makes those files
- * *reproducible* rather than authoritative, and the `.gitignore` block stays as
- * the second layer.
+ * Secrets now live outside the repository, in `~/.dev-suite/env/<id>.json` —
+ * beside `credentials.json`, whose ownership model this mirrors (see
+ * services/credentials.service.ts).
+ *
+ * At rest:
+ *  - **Windows**: every value is DPAPI-encrypted (CurrentUser scope, see
+ *    `dpapi.ts`) and the record carries `"enc": "dpapi"`. NTFS ignores
+ *    `chmod`, so a mode bit protected nothing there.
+ *  - **Linux / macOS**: plaintext, mode 0600 in a 0700 directory — the same
+ *    protection `~/.ssh` relies on; no keyring dependency is added.
+ * A legacy plaintext record (schema 1) is still read, and is re-written
+ * encrypted by the next write; `merge()` re-writes it even when nothing
+ * changed, so any install, sync or migration upgrades it.
+ *
+ * MCP configs no longer receive the value at all: a server that declares a
+ * secret is started through `templates/mcp-secret-env/launch.mjs`, which reads
+ * this store at launch (see targets/writers/mcp-config.writer.ts).
  *
  * SECURITY: values are never logged. Everything this module reports about a
  * stored secret is its variable *name*.
@@ -30,12 +40,14 @@ import { getLogger } from '../../utils/logger.js';
 import type { EnvVarConfig } from '../../types.js';
 import { validateEntryName } from './security-helpers.js';
 import { linkedWorktreeMainCheckout } from './worktree.js';
+import { defaultSecretCipher, type SecretCipher } from './dpapi.js';
 
 const logger = getLogger('SecretEnvStore');
 
 const STORE_DIR_NAME = '.dev-suite';
 const ENV_DIR_NAME = 'env';
-const SCHEMA_VERSION = 1;
+/** 2 adds the optional `enc` marker; 1 is the legacy all-plaintext record. */
+const SCHEMA_VERSION = 2;
 
 /**
  * Names that are treated as secret when the dev-suite catalog cannot be read.
@@ -52,8 +64,16 @@ interface StoredEnvRecord {
   /** The project this belongs to, for auditing a directory of opaque ids. */
   projectPath: string;
   updatedAt: string;
+  /**
+   * How `values` are encoded. Absent: plaintext. `"dpapi"`: each value is the
+   * base64 of a CurrentUser DPAPI blob.
+   */
+  enc?: string;
   values: Record<string, string>;
 }
+
+/** A record exists but cannot be turned back into values. */
+class UnreadableStoreError extends Error {}
 
 /** Masked description of one project's store, safe to return from an endpoint. */
 export interface SecretStoreStatus {
@@ -62,6 +82,8 @@ export interface SecretStoreStatus {
   names: string[];
   /** `undefined` when no store file exists; false on Windows, where mode says nothing. */
   restrictedPermissions?: boolean;
+  /** How the values are protected at rest; `undefined` when no store file exists. */
+  encryption?: 'dpapi' | 'none';
   updatedAt?: string;
 }
 
@@ -225,19 +247,35 @@ export function projectStoreId(projectPath: string): string {
 // STORE
 // ============================================
 
+/** An error for the log: its message only, never values. */
+function describe(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export class SecretEnvStore {
   private readonly rootDir: string;
   private readonly envDir: string;
+  private readonly cipher: SecretCipher | null;
 
-  /** @param homeDir - Overridable only so tests can point at a temp directory. */
-  constructor(homeDir: string = os.homedir()) {
+  /**
+   * @param homeDir - Overridable only so tests can point at a temp directory.
+   * @param options.cipher - Overridable only for tests; defaults to DPAPI on
+   *   Windows and none (0600 plaintext) elsewhere.
+   */
+  constructor(homeDir: string = os.homedir(), options: { cipher?: SecretCipher | null } = {}) {
     this.rootDir = path.join(homeDir, STORE_DIR_NAME);
     this.envDir = path.join(this.rootDir, ENV_DIR_NAME);
+    this.cipher = options.cipher === undefined ? defaultSecretCipher() : options.cipher;
   }
 
   /** Directory holding every project's secret file. */
   getDirPath(): string {
     return this.envDir;
+  }
+
+  /** The id of a project's record — what the secret-env launcher is given. */
+  getStoreId(projectPath: string): string {
+    return path.basename(this.getStorePath(projectPath), '.json');
   }
 
   /**
@@ -262,31 +300,79 @@ export class SecretEnvStore {
    * the dashboard must still start, and the user can re-enter the value.
    */
   read(projectPath: string): Record<string, string> {
-    let file: string;
     try {
-      file = this.getStorePath(projectPath);
+      return this.readStrict(projectPath);
     } catch (error: unknown) {
-      logger.warn('Refusing to read a secret store', { error });
+      logger.warn('Failed to read the secret env store', { error: describe(error) });
       return {};
+    }
+  }
+
+  /**
+   * Whether this project's record is plaintext although this platform
+   * encrypts — a schema-1 record written before encryption existed.
+   */
+  isLegacyPlaintext(projectPath: string): boolean {
+    if (!this.cipher) return false;
+    try {
+      const file = this.getStorePath(projectPath);
+      if (!fs.existsSync(file)) return false;
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf-8')) as Partial<StoredEnvRecord>;
+      return parsed?.enc === undefined;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Values, or `{}` when no file exists. Throws {@link UnreadableStoreError}
+   * when a file exists but cannot be decoded — `merge()` must not mistake that
+   * for "empty" and overwrite credentials it merely failed to decrypt.
+   */
+  private readStrict(projectPath: string): Record<string, string> {
+    const file = this.getStorePath(projectPath);
+    if (!fs.existsSync(file)) return {};
+
+    let parsed: Partial<StoredEnvRecord>;
+    try {
+      parsed = JSON.parse(fs.readFileSync(file, 'utf-8')) as Partial<StoredEnvRecord>;
+    } catch {
+      throw new UnreadableStoreError(`secret store ${file} is not valid JSON`);
+    }
+    const values = parsed?.values;
+    if (!values || typeof values !== 'object' || Array.isArray(values)) {
+      throw new UnreadableStoreError(`secret store ${file} is malformed`);
     }
 
-    try {
-      if (!fs.existsSync(file)) return {};
-      const parsed = JSON.parse(fs.readFileSync(file, 'utf-8')) as Partial<StoredEnvRecord>;
-      const values = parsed?.values;
-      if (!values || typeof values !== 'object' || Array.isArray(values)) {
-        logger.warn('Secret env store is malformed — ignoring it', { context: { file } });
-        return {};
+    const names: string[] = [];
+    const raw: string[] = [];
+    for (const [name, value] of Object.entries(values)) {
+      if (typeof value === 'string' && value.length > 0) {
+        names.push(name);
+        raw.push(value);
       }
-      const out: Record<string, string> = {};
-      for (const [name, value] of Object.entries(values)) {
-        if (typeof value === 'string' && value.length > 0) out[name] = value;
-      }
-      return out;
-    } catch (error: unknown) {
-      logger.warn('Failed to read the secret env store', { error, context: { file } });
-      return {};
     }
+
+    let decoded = raw;
+    if (parsed.enc !== undefined) {
+      if (!this.cipher || parsed.enc !== this.cipher.id) {
+        throw new UnreadableStoreError(
+          `secret store ${file} is encrypted with "${String(parsed.enc)}", which this platform cannot decrypt`
+        );
+      }
+      try {
+        decoded = this.cipher.unprotect(raw);
+      } catch (error: unknown) {
+        throw new UnreadableStoreError(`secret store ${file} could not be decrypted (${describe(error)})`);
+      }
+    }
+
+    const out: Record<string, string> = {};
+    names.forEach((name, i) => {
+      const value = decoded[i];
+      if (typeof value === 'string' && value.length > 0) out[name] = value;
+    });
+    return out;
   }
 
   /** Replace a project's stored secrets wholesale. An empty map deletes the file. */
@@ -303,11 +389,21 @@ export class SecretEnvStore {
       return;
     }
 
+    const names = Object.keys(clean);
+    let stored: Record<string, string> = clean;
+    if (this.cipher) {
+      // Fail closed: when encryption is unavailable the write throws rather
+      // than falling back to the plaintext this module exists to avoid.
+      const sealed = this.cipher.protect(names.map(name => clean[name] as string));
+      stored = Object.fromEntries(names.map((name, i) => [name, sealed[i] as string]));
+    }
+
     const record: StoredEnvRecord = {
       version: SCHEMA_VERSION,
       projectPath: canonicalProjectPath(projectPath),
       updatedAt: new Date().toISOString(),
-      values: clean,
+      ...(this.cipher ? { enc: this.cipher.id } : {}),
+      values: stored,
     };
 
     fs.mkdirSync(this.envDir, { recursive: true, mode: 0o700 });
@@ -317,7 +413,7 @@ export class SecretEnvStore {
     this.restrictPermissions(file);
 
     logger.info('Stored project secrets outside the repository', {
-      context: { file, names: Object.keys(clean) },
+      context: { file, names, encryption: this.cipher?.id ?? 'none' },
     });
   }
 
@@ -325,14 +421,42 @@ export class SecretEnvStore {
    * Add or update values, keeping any already-stored name this call does not
    * mention. This is what an install uses: the wizard may only re-collect a
    * subset, and a missing field must not erase a working credential.
+   *
+   * Always re-writes, so a legacy plaintext record comes out encrypted even
+   * when `values` adds nothing.
    */
   merge(projectPath: string, values: Record<string, string>): Record<string, string> {
-    const merged = { ...this.read(projectPath) };
+    let current: Record<string, string>;
+    try {
+      current = this.readStrict(projectPath);
+    } catch (error: unknown) {
+      // A record that exists but cannot be decrypted (copied from another
+      // account or machine) is set aside, not overwritten: it may still be
+      // recoverable under the account that wrote it.
+      current = {};
+      this.quarantine(projectPath, error);
+    }
+    const merged = { ...current };
     for (const [name, value] of Object.entries(values)) {
       if (typeof value === 'string' && value.trim().length > 0) merged[name] = value;
     }
     this.write(projectPath, merged);
     return merged;
+  }
+
+  /** Move an unreadable record aside so a fresh one can be written. */
+  private quarantine(projectPath: string, error: unknown): void {
+    try {
+      const file = this.getStorePath(projectPath);
+      const aside = `${file}.unreadable-${Date.now()}`;
+      fs.renameSync(file, aside);
+      logger.warn('Secret store could not be read; moved it aside and starting a new one', {
+        error: describe(error),
+        context: { aside },
+      });
+    } catch (renameError: unknown) {
+      logger.warn('Could not move an unreadable secret store aside', { error: describe(renameError) });
+    }
   }
 
   /** Remove a project's stored secrets. */
@@ -365,9 +489,11 @@ export class SecretEnvStore {
     const names = Object.keys(this.read(projectPath)).sort();
 
     let updatedAt: string | undefined;
+    let encryption: SecretStoreStatus['encryption'];
     try {
       const parsed = JSON.parse(fs.readFileSync(storePath, 'utf-8')) as Partial<StoredEnvRecord>;
       if (typeof parsed?.updatedAt === 'string') updatedAt = parsed.updatedAt;
+      encryption = parsed?.enc === 'dpapi' ? 'dpapi' : 'none';
     } catch {
       /* absent or unreadable — reported by the empty name list */
     }
@@ -376,6 +502,7 @@ export class SecretEnvStore {
       storePath,
       names,
       restrictedPermissions: this.isOwnerOnly(storePath),
+      encryption,
       updatedAt,
     };
   }
@@ -383,7 +510,7 @@ export class SecretEnvStore {
   /**
    * Re-apply 0600 to an existing file — `mode` on `writeFileSync` is ignored
    * when the file already exists. No-op on Windows, where chmod cannot express
-   * POSIX modes; `getStatus()` reports that via `restrictedPermissions`.
+   * POSIX modes; the values are DPAPI-encrypted there instead.
    */
   private restrictPermissions(file: string): void {
     if (process.platform === 'win32') return;

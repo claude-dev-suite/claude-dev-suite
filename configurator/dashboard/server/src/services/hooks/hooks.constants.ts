@@ -302,10 +302,28 @@ export const BASH_COMMAND_HOOK_SCRIPT = 'on-bash-command.mjs';
 export const STALE_DOCS_HOOK_SCRIPT = 'warn-stale-docs.mjs';
 export const SKILL_SUGGESTION_HOOK_SCRIPT = 'suggest-skills.mjs';
 
+/**
+ * Anchor a project-relative path at the project root in a hook command.
+ *
+ * A bare `.claude/hooks/x` resolves against the hook's working directory, which
+ * follows Claude's current directory — after a `cd packages/api` every hook
+ * failed with "Cannot find module". Claude Code sets `CLAUDE_PROJECT_DIR` for
+ * hook processes and documents exactly this quoted form.
+ *
+ * Shell: on Windows, command hooks run in Git Bash when it is installed (the
+ * normal Claude Code setup) and only fall back to PowerShell without it. The
+ * `"$VAR"` expansion is POSIX-shell syntax, so a PowerShell-only machine needs
+ * Git Bash for these hooks — the same requirement the `.sh` output filters
+ * already carry. Node-based scripts are preferred for everything else.
+ */
+export function projectHookPath(relPath: string): string {
+  return `"$CLAUDE_PROJECT_DIR"/${relPath.replace(/^\.\//, '')}`;
+}
+
 /** Every template's command starts with one of these. */
 export const HOOK_SCRIPT_COMMANDS = {
-  file: `node .claude/hooks/${FILE_CHANGE_HOOK_SCRIPT}`,
-  bash: `node .claude/hooks/${BASH_COMMAND_HOOK_SCRIPT}`,
+  file: `node ${projectHookPath(`.claude/hooks/${FILE_CHANGE_HOOK_SCRIPT}`)}`,
+  bash: `node ${projectHookPath(`.claude/hooks/${BASH_COMMAND_HOOK_SCRIPT}`)}`,
 } as const;
 
 /**
@@ -424,8 +442,8 @@ export const CLAUDE_HOOK_TEMPLATES: Record<string, ClaudeHookTemplate> = {
     scriptFile: SKILL_SUGGESTION_HOOK_SCRIPT,
     hooks: [
       {
-        matcher: 'Task',
-        hooks: [`${HOOK_SCRIPT_RUNNER} .claude/hooks/${SKILL_SUGGESTION_HOOK_SCRIPT}`],
+        matcher: 'Agent|Task',
+        hooks: [`${HOOK_SCRIPT_RUNNER} ${projectHookPath(`.claude/hooks/${SKILL_SUGGESTION_HOOK_SCRIPT}`)}`],
       },
     ],
   },
@@ -436,7 +454,7 @@ export const CLAUDE_HOOK_TEMPLATES: Record<string, ClaudeHookTemplate> = {
     hooks: [{
       matcher: 'Bash',
       hooks: [
-        `${HOOK_SCRIPT_COMMANDS.bash} --contains "git commit,git push" -- node .claude/hooks/warn-stale-docs.mjs`,
+        `${HOOK_SCRIPT_COMMANDS.bash} --contains "git commit,git push" -- node ${projectHookPath(`.claude/hooks/${STALE_DOCS_HOOK_SCRIPT}`)}`,
       ],
     }],
     event: 'PostToolUse',
@@ -475,7 +493,7 @@ export const CLAUDE_OUTPUT_FILTER_HOOKS: Record<string, ClaudeHookTemplate> = {
     hooks: [
       {
         matcher: 'Bash',
-        hooks: ['.claude/hooks/filter-test-output.sh'],
+        hooks: [`bash ${projectHookPath('.claude/hooks/filter-test-output.sh')}`],
       },
     ],
   },
@@ -494,7 +512,7 @@ export const CLAUDE_OUTPUT_FILTER_HOOKS: Record<string, ClaudeHookTemplate> = {
     hooks: [
       {
         matcher: 'Bash',
-        hooks: ['.claude/hooks/filter-lint.sh'],
+        hooks: [`bash ${projectHookPath('.claude/hooks/filter-lint.sh')}`],
       },
     ],
   },
@@ -514,7 +532,7 @@ export const CLAUDE_OUTPUT_FILTER_HOOKS: Record<string, ClaudeHookTemplate> = {
     hooks: [
       {
         matcher: 'Bash',
-        hooks: ['.claude/hooks/truncate-logs.sh'],
+        hooks: [`bash ${projectHookPath('.claude/hooks/truncate-logs.sh')}`],
       },
     ],
   },

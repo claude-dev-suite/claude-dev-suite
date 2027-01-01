@@ -42,15 +42,33 @@ function displayCategory(category: string): string {
   return category.charAt(0).toUpperCase() + category.slice(1);
 }
 
+/** Longest agent summary a rule line carries. */
+const MAX_SUMMARY = 140;
+
+/**
+ * One short line per agent. A rule file is loaded whenever a matching file is
+ * read, so it repeats on every such turn — and the agent's full description is
+ * already in the subagent listing. The first sentence is enough to pick one.
+ */
+export function summarizeAgentDescription(description: string): string {
+  const flat = (description ?? '').replace(/\s+/g, ' ').trim();
+  const sentence = flat.match(/^(.+?[.!?])(\s|$)/)?.[1] ?? flat;
+  if (sentence.length <= MAX_SUMMARY) return sentence;
+  const cut = sentence.slice(0, MAX_SUMMARY - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > 60 ? cut.slice(0, space) : cut).replace(/[\s,;:]+$/, '')}…`;
+}
+
 function agentLines(spec: PathScopedRuleSpec): string {
-  return spec.agents.map(a => `- \`@${a.id}\` — ${a.description}`).join('\n');
+  return spec.agents.map(a => `- \`@${a.id}\` — ${summarizeAgentDescription(a.description)}`).join('\n');
 }
 
 /**
  * Claude Code: `.claude/rules/<category>.md`.
  *
- * `paths:` is a YAML list, and the body may reference the Task tool because
- * delegating to a subagent by `subagent_type` is Claude-Code-specific.
+ * `paths:` is a YAML list, and the body may name the Agent tool (called `Task`
+ * in older Claude Code releases) because subagent delegation is
+ * Claude-Code-specific.
  */
 export function claudeCodeRule(spec: PathScopedRuleSpec): string {
   const pathsYaml = spec.globs.map(g => `  - "${g}"`).join('\n');
@@ -67,7 +85,7 @@ When working on files matching the paths above, prefer these agents:
 
 ${agentLines(spec)}
 
-Use the Task tool with the corresponding subagent_type to delegate work to these specialists.
+Delegate to them with the Agent tool.
 `;
 }
 

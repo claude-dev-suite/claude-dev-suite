@@ -24,6 +24,13 @@ allowed-tools: Read, Grep, Glob, Write, Edit, Bash
 
 # Server Performance Tuning — Production Linux
 
+## Reference Files
+
+Detailed reference material lives in sibling files — read only when the task needs it:
+
+- [quick-ref/nginx-tuning.md](quick-ref/nginx-tuning.md) — tuned Nginx config; read when tuning Nginx.
+- [quick-ref/pgbouncer.md](quick-ref/pgbouncer.md) — PgBouncer setup and pool modes; read when pooling PostgreSQL connections.
+
 ## Performance Tuning Checklist
 
 Before tuning, always establish a baseline:
@@ -157,158 +164,6 @@ sudo systemctl daemon-reload
 sudo systemctl restart nginx
 # Verify nginx sees the new limit
 cat /proc/$(pgrep -o nginx)/limits | grep 'open files'
-```
-
----
-
-## Nginx Performance Configuration
-
-`/etc/nginx/nginx.conf` (worker and global section):
-```nginx
-# Match CPU core count; "auto" sets it automatically
-worker_processes auto;
-
-# Increase from default 1024. Match fs.file-max / worker_processes.
-worker_rlimit_nofile 65535;
-
-events {
-    # Number of simultaneous connections per worker process
-    # Total capacity: worker_processes * worker_connections
-    worker_connections 16384;
-
-    # Use epoll on Linux for efficient I/O multiplexing
-    use epoll;
-
-    # Accept multiple connections per epoll event (reduces syscall overhead)
-    multi_accept on;
-}
-
-http {
-    # Send file data directly from kernel buffer (zero-copy)
-    sendfile on;
-
-    # Bundle response headers with first data packet (requires sendfile)
-    tcp_nopush on;
-
-    # Reduce latency on small packets by disabling Nagle's algorithm
-    tcp_nodelay on;
-
-    # Keep connections open for 30 requests or 65 seconds, whichever comes first
-    keepalive_timeout 65;
-    keepalive_requests 1000;
-
-    # Cache open file descriptors (avoids repeated open()/stat() calls)
-    open_file_cache max=10000 inactive=30s;
-    open_file_cache_valid 60s;
-    open_file_cache_min_uses 2;
-    open_file_cache_errors on;
-
-    # Compress text responses (substantial bandwidth saving)
-    gzip on;
-    gzip_comp_level 2;           # Level 2 is sweet spot for CPU vs ratio
-    gzip_min_length 1024;
-    gzip_types text/plain text/css text/javascript application/json
-               application/javascript text/xml application/xml;
-
-    # Upstream keepalive (for proxy_pass to app servers)
-    upstream app_backend {
-        server 127.0.0.1:3000;
-        server 127.0.0.1:3001;
-        keepalive 64;            # Persist 64 idle connections to backend
-    }
-
-    server {
-        location / {
-            proxy_pass http://app_backend;
-            proxy_http_version 1.1;   # Required for keepalive to backend
-            proxy_set_header Connection "";
-        }
-    }
-}
-```
-
-Test and reload:
-```bash
-sudo nginx -t && sudo systemctl reload nginx
-```
-
----
-
-## PgBouncer: PostgreSQL Connection Pooling
-
-Postgres creates a new OS process per connection (~5–10 MB RAM). At 500 connections that is 2.5–5 GB overhead before a single query runs. PgBouncer multiplexes client connections onto a small pool of real server connections.
-
-### Pool Modes
-
-| Mode | Description | Best For |
-|------|-------------|----------|
-| `session` | Server connection held for lifetime of client session | Legacy apps that use session-level state |
-| `transaction` | Server connection returned to pool after each transaction | **Recommended** for most stateless web apps |
-| `statement` | Server connection returned after each statement | Only when no multi-statement transactions used |
-
-`/etc/pgbouncer/pgbouncer.ini`:
-```ini
-[databases]
-# Format: <pgbouncer_db_name> = host=<pg_host> port=<pg_port> dbname=<real_db>
-myapp = host=127.0.0.1 port=5432 dbname=myapp_production
-
-[pgbouncer]
-listen_addr = 127.0.0.1
-listen_port = 6432
-
-auth_type = md5
-auth_file = /etc/pgbouncer/userlist.txt
-
-pool_mode = transaction
-
-# Maximum client connections PgBouncer will accept
-max_client_conn = 1000
-
-# Number of real Postgres connections per database/user pair
-default_pool_size = 20
-
-# Reserve pool for emergencies (used when default pool exhausted)
-reserve_pool_size = 5
-
-# After this many seconds, reserve pool kicks in
-reserve_pool_timeout = 3
-
-# Kill idle server connections after N seconds of inactivity
-server_idle_timeout = 600
-
-# Maximum age of server connection before forced recycling (detects schema changes)
-server_lifetime = 3600
-
-# Maximum time to wait for a connection from pool before error
-pool_mode_timeout = 30
-
-# Log connections
-log_connections = 0        # Set to 1 during debugging only
-log_disconnections = 0
-log_pooler_errors = 1
-
-# Admin interface
-admin_users = postgres
-stats_users = monitoring_user
-
-# PID file and socket
-pidfile = /var/run/pgbouncer/pgbouncer.pid
-unix_socket_dir = /var/run/pgbouncer
-```
-
-`/etc/pgbouncer/userlist.txt` (md5 hash of password):
-```
-"myapp_user" "md5HASH_OF_PASSWORD"
-```
-Generate: `echo -n 'PASSWORDmyapp_user' | md5sum | awk '{print "md5"$1}'`
-
-```bash
-sudo systemctl enable --now pgbouncer
-# Connect through PgBouncer (port 6432 instead of 5432)
-psql -h 127.0.0.1 -p 6432 -U myapp_user myapp
-# Check pool stats
-psql -h 127.0.0.1 -p 6432 -U postgres pgbouncer -c "SHOW POOLS;"
-psql -h 127.0.0.1 -p 6432 -U postgres pgbouncer -c "SHOW STATS;"
 ```
 
 ---

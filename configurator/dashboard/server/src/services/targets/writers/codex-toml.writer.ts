@@ -19,7 +19,7 @@
  */
 
 import type { McpServerEntry } from '../target-adapter.js';
-import { portableArgs } from './mcp-config.writer.js';
+import { launchSpec } from './mcp-config.writer.js';
 
 /** A TOML basic-string, escaped. Only the cases our values can contain. */
 function tomlString(value: string): string {
@@ -40,15 +40,18 @@ function tomlStringArray(values: string[]): string {
 function renderServer(name: string, entry: McpServerEntry): string {
   const lines = [`[mcp_servers.${tomlBareOrQuoted(name)}]`];
   lines.push(`command = ${tomlString(entry.command)}`);
-  lines.push(`args = ${tomlStringArray(portableArgs(entry))}`);
+  const spec = launchSpec(entry);
+  lines.push(`args = ${tomlStringArray(spec.args)}`);
 
   // Codex has no string interpolation, but it has something better for this:
   // `env_vars` forwards a variable from the launching environment by name. So a
   // secret is listed rather than written, and `.codex/config.toml` — a file
   // teams commit on purpose, since it is the whole project configuration —
   // stays free of credentials.
-  const secrets = (entry.secretEnvNames ?? []).filter(key => key in entry.env);
-  const literalKeys = Object.keys(entry.env).filter(key => !secrets.includes(key));
+  // With the secret-env launcher the secret is neither forwarded nor written:
+  // the launcher reads it from the per-project store.
+  const secrets = spec.launcher ? [] : (entry.secretEnvNames ?? []).filter(key => key in entry.env);
+  const literalKeys = Object.keys(spec.env).filter(key => !secrets.includes(key));
   if (secrets.length > 0) lines.push(`env_vars = ${tomlStringArray(secrets)}`);
 
   let block = lines.join('\n');

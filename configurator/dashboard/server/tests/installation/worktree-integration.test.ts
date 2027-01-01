@@ -163,15 +163,22 @@ describe('worktree end-to-end', () => {
     const config = JSON.parse(raw);
     const entry = config.mcpServers['database-query'];
 
-    // The credential is referenced, never written: it stays in the store, and
-    // the rebuilt config carries nothing worth hiding.
-    expect(entry.env).toEqual({ DATABASE_URL: '${DATABASE_URL}' });
+    // The credential is neither written nor referenced: the server starts
+    // through the secret-env launcher, which reads this project's store. The
+    // store id is the main checkout's — one repository, one set of credentials.
+    expect(entry.env).toEqual({});
+    expect(entry.args.slice(0, 3)).toEqual([
+      '${CLAUDE_PROJECT_DIR:-.}/.mcp-servers/secret-env-launch.mjs',
+      store.getStoreId(repo),
+      'DATABASE_URL',
+    ]);
+    expect(store.getStoreId(worktree)).toBe(store.getStoreId(repo));
     expect(raw).not.toContain(DB_URL);
     expect(raw).not.toContain('s3cr3t-pw');
 
     // The bundles are tracked, so the worktree has its own copy and the entry
     // resolves inside it — no borrowing from the main checkout any more.
-    expect(entry.args[0]).toBe('${CLAUDE_PROJECT_DIR:-.}/.mcp-servers/database-query/dist/index.js');
+    expect(entry.args[3]).toBe('${CLAUDE_PROJECT_DIR:-.}/.mcp-servers/database-query/dist/index.js');
     expect(fs.existsSync(path.join(worktree, '.mcp-servers', 'database-query', 'dist', 'index.js')))
       .toBe(true);
 

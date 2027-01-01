@@ -2,6 +2,7 @@
 name: reinstall-dev-suite
 description: Erase-and-replace reinstall of dev-suite components (transactional, with backup + rollback)
 allowed-tools: Bash
+disable-model-invocation: true
 ---
 
 # Reinstall Dev-Suite (erase & replace)

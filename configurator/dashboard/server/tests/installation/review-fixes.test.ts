@@ -106,6 +106,10 @@ describe('.gitignore keeps credentials and backups out of git', () => {
   });
 });
 
+// These assert what is *recovered*; migrating into the process-wide store would
+// write test fixtures into the developer's real ~/.dev-suite/env.
+const NO_MIGRATE = { migrate: false } as const;
+
 describe('install parameters are recovered from every assistant, not just Claude', () => {
   let dir: string;
   const write = (rel: string, body: string) => {
@@ -124,7 +128,7 @@ describe('install parameters are recovered from every assistant, not just Claude
       mcpServers: { db: { command: 'node', env: { DATABASE_URL: 'postgres://x' } } },
     }));
 
-    expect(recoverEnvVars(dir, ['cursor'])).toEqual({ DATABASE_URL: 'postgres://x' });
+    expect(recoverEnvVars(dir, ['cursor'], NO_MIGRATE)).toEqual({ DATABASE_URL: 'postgres://x' });
   });
 
   it('reads Copilot\'s VS Code surface, whose key is `servers`', () => {
@@ -132,7 +136,7 @@ describe('install parameters are recovered from every assistant, not just Claude
       servers: { db: { type: 'stdio', command: 'node', env: { API_TOKEN: 'tok' } } },
     }));
 
-    expect(recoverEnvVars(dir, ['copilot'])).toEqual({ API_TOKEN: 'tok' });
+    expect(recoverEnvVars(dir, ['copilot'], NO_MIGRATE)).toEqual({ API_TOKEN: 'tok' });
   });
 
   it('reads Codex env values out of TOML', () => {
@@ -145,7 +149,7 @@ describe('install parameters are recovered from every assistant, not just Claude
       '',
     ].join('\n'));
 
-    expect(recoverEnvVars(dir, ['codex'])).toEqual({ DATABASE_URL: 'postgres://y' });
+    expect(recoverEnvVars(dir, ['codex'], NO_MIGRATE)).toEqual({ DATABASE_URL: 'postgres://y' });
   });
 
   it('detects lazy mode from a non-Claude config', () => {

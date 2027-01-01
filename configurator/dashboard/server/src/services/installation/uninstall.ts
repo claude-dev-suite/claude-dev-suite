@@ -29,6 +29,7 @@ import {
   type TargetId,
 } from '../targets/target-layout.js';
 import { writeCodexTomlMcp } from '../targets/writers/codex-toml.writer.js';
+import { isForeignLocalOnlyEntry } from '../targets/writers/mcp-config.writer.js';
 import { isOwnedSkillDirOrTracked, trackedSkillPathsFrom } from './skill-ownership.js';
 
 const logger = getLogger('Uninstall');
@@ -225,7 +226,13 @@ export function unmergeSharedConfig(
     const map = root[spec.serverKey];
     if (map && typeof map === 'object' && !Array.isArray(map)) {
       const servers = map as Record<string, unknown>;
-      for (const name of managedServers) delete servers[name];
+      for (const name of managedServers) {
+        // Never strip a machine-local entry (e.g. uv run / C:/script.py) that
+        // only landed in the manifest via legacy adoption: dev-suite never
+        // launched it and removing it would silently drop user config.
+        if (isForeignLocalOnlyEntry(servers[name])) continue;
+        delete servers[name];
+      }
       if (Object.keys(servers).length === 0) delete root[spec.serverKey];
     }
   }
