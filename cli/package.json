@@ -1,6 +1,6 @@
 {
   "name": "@claude-dev-suite/cli",
-  "version": "1.19.0",
+  "version": "1.20.0",
   "description": "Detect a project's stack and install the matching agents, skills, MCP servers and rules for Claude Code, Copilot, Cursor, Gemini CLI, Codex, Cline and Kimi Code.",
   "type": "module",
   "bin": {

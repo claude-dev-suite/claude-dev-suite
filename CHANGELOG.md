@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.20.0] - 2027-01-01
+
+Trusted host-side Git push and Docker deployment for sandboxed agents (`git-forgejo` and `deploy-manager` MCP servers), encrypted MCP secrets at rest and legacy adoption, headless CLI installation, and progressive-disclosure skill references.
+
 ### Fixed
 
 - **Java memory profiling works on JDK 25.** G1's `jcmd GC.heap_info` output now
