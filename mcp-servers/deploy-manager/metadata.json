@@ -1,0 +1,66 @@
+{
+  "name": "deploy-manager",
+  "description": "Lightweight MCP stdio client for the trusted host-side deployment broker. Runs deploy plans, idempotent async deploy and rollback jobs with bounded server-side long-poll waits (safe JOB_STILL_RUNNING result instead of duplicate deploys), and job or project status queries over HTTP with a per-instance X-Agent-Token. Never runs shell commands, touches Docker sockets or mounts host paths.",
+  "shortDescription": "Broker-backed deploy, rollback and status",
+  "category": "infrastructure",
+  "tools": [
+    "deploy_plan",
+    "deploy_run",
+    "deploy_rollback",
+    "deploy_status"
+  ],
+  "envVars": [
+    {
+      "name": "DEPLOY_BROKER_URL",
+      "description": "Base URL (http or https, no embedded credentials) of the trusted host-side deploy broker.",
+      "default": "",
+      "required": false
+    },
+    {
+      "name": "DEPLOY_BROKER_TOKEN",
+      "description": "Per-instance broker token sent only in the X-Agent-Token header. Takes precedence over the token file.",
+      "default": "",
+      "secret": true,
+      "required": false
+    },
+    {
+      "name": "DEPLOY_BROKER_TOKEN_FILE",
+      "description": "Path to a file containing the per-instance broker token, re-read on each request for rotation.",
+      "default": "",
+      "secret": true,
+      "required": false
+    },
+    {
+      "name": "DEPLOY_PROJECT",
+      "description": "Default deploy project name used when a tool call omits 'project'.",
+      "default": "",
+      "required": false
+    },
+    {
+      "name": "DEPLOY_MCP_HTTP_TIMEOUT_MS",
+      "description": "Per-request HTTP timeout in ms for normal broker calls (default 30000, min 1000, max 600000).",
+      "default": "30000",
+      "required": false
+    },
+    {
+      "name": "DEPLOY_MCP_WAIT_TIMEOUT_MS",
+      "description": "Total client-side wait budget in ms for a deploy/rollback job before returning JOB_STILL_RUNNING.",
+      "default": "240000",
+      "required": false
+    },
+    {
+      "name": "DEPLOY_MCP_POLL_INTERVAL_MS",
+      "description": "Sleep in ms between job polls when the broker answers immediately with a non-terminal status.",
+      "default": "2000",
+      "required": false
+    }
+  ],
+  "recommendedFor": [
+    "devops-expert",
+    "sysadmin-expert"
+  ],
+  "detectedWhen": [
+    "docker"
+  ],
+  "toolTimeoutMs": 300000
+}

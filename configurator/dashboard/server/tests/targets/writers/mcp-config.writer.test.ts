@@ -15,6 +15,8 @@ import {
   writeCopilotCliMcpConfig,
   writeCursorMcpConfig,
   writeKimiMcpConfig,
+  portableArgs,
+  findNonPortableKimiEntries,
   McpConfigParseError,
 } from '../../../src/services/targets/writers/mcp-config.writer.js';
 import type { McpServerEntry } from '../../../src/services/targets/target-adapter.js';
@@ -414,5 +416,116 @@ describe('secret-env launcher output', () => {
   it('without a launcher on disk, the reference rendering is unchanged', () => {
     const noLauncher = { 'database-query': { ...LAUNCHED['database-query']!, secretLauncher: undefined } };
     expect(entryOf(writeClaudeCodeMcpConfig(noLauncher)).env.DATABASE_URL).toBe('${DATABASE_URL}');
+  });
+});
+
+
+describe('Kimi portability, timeouts and foreign machine-local entries', () => {
+  it('emits relative bundle args with entry toolTimeoutMs and no type discriminator', () => {
+    const entry: Record<string, McpServerEntry> = {
+      'deploy-manager': {
+        command: 'node',
+        args: ['C:\\proj\\.mcp-servers\\deploy-manager\\dist\\index.js'],
+        env: { DEPLOY_BROKER_URL: 'http://kimi-deploy-broker:8080', DEPLOY_PROJECT: 'finance' },
+        entryRelPath: '.mcp-servers/deploy-manager/dist/index.js',
+        toolTimeoutMs: 300000,
+      },
+    };
+    const parsed = JSON.parse(writeKimiMcpConfig(entry));
+    expect(parsed.mcpServers['deploy-manager']).toEqual({
+      command: 'node',
+      args: ['.mcp-servers/deploy-manager/dist/index.js'],
+      env: { DEPLOY_BROKER_URL: 'http://kimi-deploy-broker:8080', DEPLOY_PROJECT: 'finance' },
+      toolTimeoutMs: 300000,
+    });
+  });
+
+  it('preserves user Kimi lifecycle/timeout fields on managed entries without merging stale env/args', () => {
+    const existing = JSON.stringify({
+      mcpServers: {
+        documentation: {
+          command: 'node',
+          args: ['C:/old/machine/path/index.js'],
+          env: { GONE: '1' },
+          enabled: false,
+          toolTimeoutMs: 120000,
+          startupTimeoutMs: 45000,
+          enabledTools: ['a'],
+          disabledTools: ['b'],
+          cwd: '/workspace',
+          type: 'stdio',
+          url: 'http://stale.example/mcp',
+        },
+      },
+    });
+    const parsed = JSON.parse(writeKimiMcpConfig(SERVERS, { existing }));
+    const doc = parsed.mcpServers.documentation;
+    expect(doc.args).toEqual(SERVERS.documentation.args);
+    expect(doc.env).toEqual({ KB_BRANCH: 'main' });
+    expect(doc.enabled).toBe(false);
+    expect(doc.toolTimeoutMs).toBe(120000);
+    expect(doc.startupTimeoutMs).toBe(45000);
+    expect(doc.enabledTools).toEqual(['a']);
+    expect(doc.disabledTools).toEqual(['b']);
+    expect(doc.cwd).toBe('/workspace');
+    expect(doc).not.toHaveProperty('url');
+    expect(doc).not.toHaveProperty('type');
+  });
+
+  it('keeps foreign uv run / C:/ entries even when listed in previouslyManaged, and leaves them byte-identical', () => {
+    const serverMgmt = {
+      command: 'uv',
+      args: ['run', 'C:/Users/mario/Desktop/projects/personal/server-config/mcp-server/server.py'],
+      env: { LOCAL_ONLY: '1' },
+    };
+    const nodeAbs = {
+      command: 'node',
+      args: ['C:\\Users\\mario\\tools\\local-server\\index.js'],
+    };
+    const existing = JSON.stringify({
+      mcpServers: { 'server-mgmt': serverMgmt, 'local-node': nodeAbs },
+    });
+    const parsed = JSON.parse(writeKimiMcpConfig(SERVERS, {
+      existing,
+      previouslyManaged: ['server-mgmt', 'local-node'],
+    }));
+    expect(parsed.mcpServers['server-mgmt']).toEqual(serverMgmt);
+    expect(parsed.mcpServers['local-node']).toEqual(nodeAbs);
+  });
+
+  it('still removes stale dev-suite bundle entries listed in previouslyManaged', () => {
+    const existing = JSON.stringify({
+      mcpServers: {
+        'api-tester': { command: 'node', args: ['/old/.mcp-servers/api-tester/dist/index.js'] },
+      },
+    });
+    const parsed = JSON.parse(writeKimiMcpConfig(SERVERS, {
+      existing,
+      previouslyManaged: ['api-tester'],
+    }));
+    expect(parsed.mcpServers['api-tester']).toBeUndefined();
+  });
+
+  it('portableArgs rewrites Windows bundle path regardless of drive/path casing', () => {
+    const entry: McpServerEntry = {
+      command: 'node',
+      args: ['C:\\WORK\\PROJ\\.MCP-SERVERS\\X\\DIST\\INDEX.JS'],
+      env: {},
+      entryRelPath: '.mcp-servers/x/dist/index.js',
+    };
+    expect(portableArgs(entry)[0]).toBe('.mcp-servers/x/dist/index.js');
+  });
+
+  it('findNonPortableKimiEntries reports uv run and C:/ scripts without flagging bundle entries', () => {
+    const text = JSON.stringify({
+      mcpServers: {
+        'server-mgmt': { command: 'uv', args: ['run', 'C:/Users/mario/server.py'] },
+        'deploy-manager': { command: 'node', args: ['.mcp-servers/deploy-manager/dist/index.js'] },
+        'user-http': { url: 'https://example.test/mcp' },
+      },
+    });
+    const found = findNonPortableKimiEntries(text);
+    expect(found.map(f => f.name)).toEqual(['server-mgmt']);
+    expect(found[0]!.reasons.join(' ')).toContain('uv');
   });
 });

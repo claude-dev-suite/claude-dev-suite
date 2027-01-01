@@ -5,7 +5,7 @@ description: |
   cloud infrastructure, and deployment automation. Executes code modifications directly
   unless explicitly asked for analysis only.
 model: sonnet
-allowed-tools: Read, Write, Edit, Glob, Grep, Bash, mcp__documentation__*, mcp__docker-manager__*
+allowed-tools: Read, Write, Edit, Glob, Grep, Bash, mcp__documentation__*, mcp__docker-manager__*, mcp__git-forgejo__*, mcp__deploy-manager__*
 core_skills:
   - infrastructure/docker
 extended_skills:

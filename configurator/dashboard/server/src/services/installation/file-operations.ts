@@ -651,3 +651,27 @@ export function getServerEnvSpec(
 
   return { values, secretNames };
 }
+
+/**
+ * Optional per-server tool timeout (ms) declared in `metadata.json` as
+ * `toolTimeoutMs`. Only positive integers within a sane bound are honoured.
+ */
+export function getServerToolTimeoutMs(serverName: string, devSuiteDir: string): number | undefined {
+  return readToolTimeoutFromMetadata(
+    path.join(devSuiteDir, 'mcp-servers', serverName, 'metadata.json')
+  );
+}
+
+export function readToolTimeoutFromMetadata(metadataPath: string): number | undefined {
+  if (!fs.existsSync(metadataPath)) return undefined;
+  try {
+    const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8')) as {
+      toolTimeoutMs?: unknown;
+    };
+    const value = metadata.toolTimeoutMs;
+    if (typeof value !== 'number' || !Number.isInteger(value)) return undefined;
+    return value >= 1000 && value <= 3_600_000 ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}

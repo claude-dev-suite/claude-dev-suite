@@ -1,0 +1,20 @@
+{
+  "name": "@dev-suite/deploy-manager-server",
+  "version": "1.0.0",
+  "description": "MCP stdio client for the trusted host-side deployment broker",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc --noEmit && node ../scripts/bundle.mjs",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.31.0",
+    "zod": "^4.6.5",
+    "@dev-suite/shared": "*"
+  }
+}

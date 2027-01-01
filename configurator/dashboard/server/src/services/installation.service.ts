@@ -81,6 +81,7 @@ import {
   validateEntryName,
   getDevSuiteDir,
   getServerEnvSpec,
+  getServerToolTimeoutMs,
   copyMcpServerBundle,
   updateInstructions,
   listCustomAgents,
@@ -658,12 +659,14 @@ export class InstallationService {
         manifest.mcpServers.push(serverName);
         extendedManifest.mcpServers.push(serverName);
         const envSpec = getServerEnvSpec(serverName, plan.envVars, plan.devSuiteDir);
+        const toolTimeoutMs = getServerToolTimeoutMs(serverName, plan.devSuiteDir);
         entries[serverName] = {
           command: 'node',
           args: [paths.mcpServerEntry(serverName)],
           env: envSpec.values,
           entryRelPath: paths.relMcpServerEntry(serverName),
           secretEnvNames: envSpec.secretNames,
+          ...(toolTimeoutMs !== undefined ? { toolTimeoutMs } : {}),
         };
       }
     }

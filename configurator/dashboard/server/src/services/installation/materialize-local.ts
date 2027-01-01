@@ -210,6 +210,28 @@ function resolveServerEnvNames(
   return null;
 }
 
+function resolveServerToolTimeoutMs(
+  serverName: string,
+  projectPath: string,
+  mainCheckout: string | undefined,
+  devSuiteDir: string | undefined
+): number | undefined {
+  const candidates = [
+    path.join(projectPath, MCP_SERVERS_DIR, serverName, 'metadata.json'),
+    ...(mainCheckout ? [path.join(mainCheckout, MCP_SERVERS_DIR, serverName, 'metadata.json')] : []),
+    ...(devSuiteDir ? [path.join(devSuiteDir, 'mcp-servers', serverName, 'metadata.json')] : []),
+  ];
+  for (const candidate of candidates) {
+    const metadata = readJson(candidate);
+    if (!metadata) continue;
+    const value = metadata.toolTimeoutMs;
+    return typeof value === 'number' && Number.isInteger(value) && value >= 1000 && value <= 3_600_000
+      ? value
+      : undefined;
+  }
+  return undefined;
+}
+
 /** Render one target's MCP config, or `null` when the target has no project MCP file. */
 function renderFor(
   target: TargetId,
@@ -391,12 +413,16 @@ function materializeLocalUnlocked(
       ? path.relative(root, entry).split(path.sep).join('/')
       : undefined;
 
+    const toolTimeoutMs = resolveServerToolTimeoutMs(
+      serverName, root, mainCheckout, devSuiteDir
+    );
     entries[serverName] = {
       command: 'node',
       args: [entry],
       env,
       ...(entryRelPath ? { entryRelPath } : {}),
       secretEnvNames: Object.keys(env).filter(name => name in secrets),
+      ...(toolTimeoutMs !== undefined ? { toolTimeoutMs } : {}),
     };
   }
 

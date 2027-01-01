@@ -87,9 +87,9 @@ Agents: **68** across **15** categories.
 
 | Agent | Model | MCP servers | Core skills | Extended |
 |-------|-------|-------------|-------------|----------|
-| **devops-expert** | sonnet | `docker-manager`, `documentation` | `infrastructure/docker` | 26 on demand |
+| **devops-expert** | sonnet | `deploy-manager`, `docker-manager`, `documentation`, `git-forgejo` | `infrastructure/docker` | 26 on demand |
 | **docker-expert** | haiku | `documentation` | `infrastructure/docker` | 4 on demand |
-| **sysadmin-expert** | sonnet | `docker-manager`, `documentation` | `infrastructure/linux-server`, `infrastructure/nginx`, `infrastructure/systemd` | 55 on demand |
+| **sysadmin-expert** | sonnet | `deploy-manager`, `docker-manager`, `documentation`, `git-forgejo` | `infrastructure/linux-server`, `infrastructure/nginx`, `infrastructure/systemd` | 55 on demand |
 
 ### Mobile
 
@@ -239,8 +239,10 @@ Loaded on demand, not installed with the agent.
 | **code-quality** | `cpp-expert`, `code-reviewer`, `dashboard-refactor-expert`, `typescript-expert`, `sim-core-expert`, `contract-validator`, `open-source-expert`, `qa-expert` |
 | **dashboard-bridge** | _no agent declares this server_ |
 | **database-query** | `sql-expert`, `python-integration-test-expert`, `smoke-test-expert` |
+| **deploy-manager** | `devops-expert`, `sysadmin-expert` |
 | **docker-manager** | `devops-expert`, `sysadmin-expert`, `smoke-test-expert` |
 | **documentation** | `cpp-expert`, `deno-expert`, `dotnet-expert`, `fastapi-expert`, `go-expert`, `nestjs-expert`, `rust-expert`, `spring-boot-expert`, `streamlit-expert`, `windows-driver-expert`, `bitcoin-core-expert`, `bitcoin-protocol-expert`, `bitcoin-testing-expert`, `bitcoin-wallet-expert`, `lightning-expert`, `cloud-expert`, `accessibility-expert`, `architect`, `code-reviewer`, `dashboard-refactor-expert`, `documentation-expert`, `log-analyst`, `nodejs-expert`, `performance-expert`, `python-expert`, `typescript-expert`, `data-engineering-expert`, `decision-model-expert`, `rag-expert`, `mongodb-expert`, `prisma-expert`, `sql-expert`, `angular-expert`, `creative-frontend-expert`, `electron-expert`, `nextjs-expert`, `react-expert`, `svelte-expert`, `tauri-expert`, `ux-expert`, `vue-expert`, `godot-csharp-expert`, `sim-core-expert`, `unity-expert`, `membrane-expert`, `devops-expert`, `docker-expert`, `sysadmin-expert`, `messaging-expert`, `android-native-expert`, `ios-native-expert`, `kmp-expert`, `mobile-expert`, `contract-validator`, `integration-validator-expert`, `open-source-expert`, `qa-expert`, `security-expert`, `playwright-expert`, `python-integration-test-expert`, `smoke-test-expert`, `spring-boot-integration-test-expert`, `vitest-expert` |
+| **git-forgejo** | `devops-expert`, `sysadmin-expert` |
 | **log-analyzer** | `log-analyst`, `nodejs-expert`, `smoke-test-expert` |
 | **performance-profiler** | `nodejs-expert`, `performance-expert` |
 | **security-scanner** | `security-expert` |

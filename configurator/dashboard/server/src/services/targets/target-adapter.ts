@@ -123,6 +123,13 @@ export interface McpServerEntry {
    */
   entryRelPath?: string;
   /**
+   * Optional per-server MCP tool call timeout in ms (from `metadata.json`
+   * `toolTimeoutMs`). Emitted on surfaces that document it (Kimi Code).
+   */
+  toolTimeoutMs?: number;
+  /** Optional MCP server startup timeout in ms, where documented (Kimi Code). */
+  startupTimeoutMs?: number;
+  /**
    * Names of this server's env vars the catalog marks `secret: true`.
    *
    * Their values are in `env` and must not reach a committed file. A writer

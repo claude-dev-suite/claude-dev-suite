@@ -429,3 +429,25 @@ describe('uninstall survives everything the user authored (end to end)', () => {
     expect(exists('CLAUDE.md')).toBe(false);
   });
 });
+
+describe('unmergeSharedConfig foreign machine-local safety', () => {
+  let dir: string;
+  beforeEach(() => { dir = createTempDir('unmerge-foreign-'); });
+  afterEach(() => { cleanupTempDir(dir); });
+
+  it('preserves uv run / C:/ entries accidentally listed in managedServers, drops bundle entries', () => {
+    const rel = '.kimi-code/mcp.json';
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), JSON.stringify({
+      mcpServers: {
+        'server-mgmt': { command: 'uv', args: ['run', 'C:/Users/mario/server.py'] },
+        documentation: { command: 'node', args: ['.mcp-servers/documentation/dist/index.js'] },
+      },
+    }));
+    const spec = sharedConfigsFor(['kimi-code'])[0]!;
+    expect(unmergeSharedConfig(dir, spec, ['server-mgmt', 'documentation'])).toBe('rewritten');
+    const after = JSON.parse(fs.readFileSync(path.join(dir, rel), 'utf-8'));
+    expect(after.mcpServers['server-mgmt']).toEqual({ command: 'uv', args: ['run', 'C:/Users/mario/server.py'] });
+    expect(after.mcpServers.documentation).toBeUndefined();
+  });
+});
