@@ -73,6 +73,7 @@
   "build": {
     "appId": "com.devsuite.dashboard",
     "productName": "Dev-Suite Dashboard",
+    "executableName": "dev-suite-dashboard",
     "directories": {
       "output": "dist-electron",
       "buildResources": "resources"

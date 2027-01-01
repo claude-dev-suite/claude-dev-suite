@@ -147,7 +147,8 @@ jobs:
           # grep for the exact filename line and verify (sha256sum -c checks <hash>  <file> format)
           grep " ${FILENAME}$" SHASUMS256.txt | sed "s/${FILENAME}/node.zip/" | sha256sum -c -
           rm SHASUMS256.txt
-          unzip -q node.zip
+          # windows-latest Git Bash no longer ships unzip on PATH (2026-12 image).
+          powershell.exe -NoProfile -Command "Expand-Archive -LiteralPath 'node.zip' -DestinationPath . -Force"
           rm -rf node-x64
           mv "node-v${NODE_VERSION}-win-x64" node-x64
           rm node.zip
